@@ -501,6 +501,90 @@ class EmployeeServiceImplTest {
         assertEquals("INVALID_PHOTO_URL", ex.getRuleCode());
     }
 
+    // ── Audit of edits and role changes ─────────────────────
+
+    /** An employee row that already holds exactly what {@link #updateRequest()} sends. */
+    private Employee unchangedEmployee() {
+        Employee e = employee(5, EmploymentStatus.ACTIVE, true);
+        e.setFirstNameAr("ا");
+        e.setLastNameAr("ب");
+        return e;
+    }
+
+    private void runUpdate(UpdateEmployeeRequest req) {
+        try {
+            service.updateEmployee(5L, req);
+        } catch (RuntimeException ignored) {
+            // the detail read at the end is not set up here; only the writes matter
+        }
+    }
+
+    @Test
+    void anEditIsAuditedWithTheChangedFieldNames_butNotTheirValues() {
+        loginAs("admin", "HR_ADMIN");
+        Employee e = unchangedEmployee();
+        e.setEmploymentStatus(EmploymentStatus.PROBATION);
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(e));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        UpdateEmployeeRequest req = updateRequest();
+        req.setFirstName("Zainab");
+        req.setPersonalPhone("+211 912 345 678");
+
+        runUpdate(req);
+
+        var detail = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(audit).record(eq("EMPLOYEE_UPDATED"), eq("EMPLOYEE"), eq(5L), detail.capture());
+        assertTrue(detail.getValue().contains("firstName"), detail.getValue());
+        assertTrue(detail.getValue().contains("personalPhone"), detail.getValue());
+        assertTrue(detail.getValue().contains("employmentStatus PROBATION -> ACTIVE"), detail.getValue());
+        assertFalse(detail.getValue().contains("Zainab"), "values are personal data and stay out of the audit trail");
+        assertFalse(detail.getValue().contains("912"), "values are personal data and stay out of the audit trail");
+        assertFalse(detail.getValue().contains("lastName"), "an unchanged field is not listed");
+    }
+
+    @Test
+    void anEditThatChangesNothingIsNotAudited() {
+        loginAs("admin", "HR_ADMIN");
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(unchangedEmployee()));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+
+        runUpdate(updateRequest());
+
+        verify(audit, never()).record(eq("EMPLOYEE_UPDATED"), any(), any(), any());
+    }
+
+    @Test
+    void aRoleChangeIsAuditedWithTheOldAndTheNewRole() {
+        loginAs("admin", "HR_ADMIN");
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(unchangedEmployee()));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        AuthUser login = AuthUser.builder().userId(77L).employeeId(5L).isActive(true).role(UserRole.EMPLOYEE).build();
+        when(authUserRepository.findByEmployeeId(5L)).thenReturn(Optional.of(login));
+        when(accessGuard.currentEmployeeId()).thenReturn(1L);
+        UpdateEmployeeRequest req = updateRequest();
+        req.setRole("HR_ADMIN");
+
+        runUpdate(req);
+
+        verify(audit).record("EMPLOYEE_ROLE_CHANGED", "EMPLOYEE", 5L, "login role EMPLOYEE -> HR_ADMIN");
+    }
+
+    @Test
+    void sendingTheSameRoleAgainIsNotAuditedAsAChange() {
+        loginAs("admin", "HR_ADMIN");
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(unchangedEmployee()));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        AuthUser login = AuthUser.builder().userId(77L).employeeId(5L).isActive(true).role(UserRole.EMPLOYEE).build();
+        when(authUserRepository.findByEmployeeId(5L)).thenReturn(Optional.of(login));
+        when(accessGuard.currentEmployeeId()).thenReturn(1L);
+        UpdateEmployeeRequest req = updateRequest();
+        req.setRole("EMPLOYEE");
+
+        runUpdate(req);
+
+        verify(audit, never()).record(eq("EMPLOYEE_ROLE_CHANGED"), any(), any(), any());
+    }
+
     @Test
     void creatingAnAccountIsAuditedWithItsRoleButNotItsPassword() {
         loginAs("manager", "HR_MANAGER");

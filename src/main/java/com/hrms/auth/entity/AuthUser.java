@@ -28,6 +28,9 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 public class AuthUser {
 
+    /** How long an account stays locked after 5 wrong passwords before it unlocks by itself. */
+    public static final int LOCK_MINUTES = 15;
+
     // ── Primary Key ──────────────────────────────────────────────────────────
     @Id
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "auth_user_seq")
@@ -121,8 +124,8 @@ public class AuthUser {
 
     public boolean isAccountNonLocked() {
         if (!Boolean.TRUE.equals(isLocked)) return true;
-        // Auto-unlock after 30 minutes
-        if (lockTime != null && lockTime.plusMinutes(30).isBefore(LocalDateTime.now())) {
+        // Auto-unlock after LOCK_MINUTES
+        if (lockTime != null && lockTime.plusMinutes(LOCK_MINUTES).isBefore(LocalDateTime.now())) {
             isLocked = false;
             failedAttempts = 0;
             lockTime = null;

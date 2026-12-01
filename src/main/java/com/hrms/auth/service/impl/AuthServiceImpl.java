@@ -3,6 +3,7 @@ package com.hrms.auth.service.impl;
 import com.hrms.auth.service.AuditTrail;
 import com.hrms.auth.dto.request.ChangePasswordRequest;
 import com.hrms.auth.dto.request.ResetPasswordRequest;
+import com.hrms.auth.security.LoginThrottle;
 import com.hrms.auth.security.PasswordPolicy;
 import com.hrms.common.enums.UserRole;
 import com.hrms.common.exception.BusinessRuleException;
@@ -51,6 +52,16 @@ public class AuthServiceImpl implements AuthService {
     private final AuthenticationManager  authenticationManager;
     private final PasswordEncoder        passwordEncoder;
     private final AuditTrail audit;
+    private final LoginThrottle loginThrottle;
+
+    private static final String ADDRESS = "ip:";
+    private static final String NAME = "name:";
+    private static final String BAD_CREDENTIALS = "Invalid username or password.";
+    private static final String LOCKED_NOW =
+        "Account locked after 5 failed attempts. Try again in " + AuthUser.LOCK_MINUTES + " minutes.";
+    private static final String LOCKED = "Account is locked. Try again in " + AuthUser.LOCK_MINUTES + " minutes.";
+    private static final String TOO_MANY_FROM_ADDRESS =
+        "Too many failed sign-ins from this network. Try again in " + LoginThrottle.WINDOW.toMinutes() + " minutes.";
 
     // Property names match common-lib JwtTokenProvider and application.properties exactly
     @Value("${hrms.jwt.expiration-ms:1800000}")
@@ -76,17 +87,17 @@ public class AuthServiceImpl implements AuthService {
     public LoginResponse login(LoginRequest request, HttpServletRequest httpRequest) {
         // LoginRequest is a record — use record accessor methods
         String identifier = request.username().trim();
+        // One address that keeps failing is refused before any account is looked at, whichever names it tries.
+        String ip = clientIp(httpRequest);
+        if (loginThrottle.failures(ADDRESS + ip) >= loginThrottle.maxFailuresPerAddress()) {
+            throw new AccountLockedException(TOO_MANY_FROM_ADDRESS);
+        }
         // The row is locked until this transaction ends, so parallel guesses for one account run one after
         // another and the lock check below always sees the previous attempt's committed failure count.
-        AuthUser user = authUserRepository.findByUsernameOrEmailForUpdate(identifier)
-            .orElseThrow(() -> {
-                // Same work as a real attempt, so response time does not reveal whether the user exists
-                passwordEncoder.matches(request.password(), dummyHash());
-                // Free text typed by an anonymous caller: strip control characters and cap the length
-                String shown = LogText.clean(identifier);
-                audit.recordAs(shown, "LOGIN_FAILED", "USER", shown, "unknown user");
-                return new BadCredentialsException("Invalid username or password.");
-            });
+        AuthUser user = authUserRepository.findByUsernameOrEmailForUpdate(identifier).orElse(null);
+        if (user == null) {
+            throw failUnknownName(identifier, request.password(), ip);
+        }
         log.info("Login attempt — user={}", user.getUsername());
 
         validateAccountState(user);
@@ -97,15 +108,16 @@ public class AuthServiceImpl implements AuthService {
             );
         } catch (BadCredentialsException ex) {
             authUserRepository.incrementFailedAttempts(user.getUserId(), LocalDateTime.now());
+            recordAddressFailure(ip);
             int attempts = (user.getFailedAttempts() == null ? 0 : user.getFailedAttempts()) + 1;
             audit.recordAs(user.getUsername(), "LOGIN_FAILED", "USER", user.getUserId(), "wrong password, attempt " + attempts);
-            if (attempts >= 5) {
+            if (attempts >= LoginThrottle.MAX_FAILURES_PER_NAME) {
                 audit.recordAs(user.getUsername(), "ACCOUNT_LOCKED", "USER", user.getUserId(), "5 failed attempts");
-                throw new AccountLockedException("Account locked after 5 failed attempts. Try again in 30 minutes.");
+                throw new AccountLockedException(LOCKED_NOW);
             }
-            throw new BadCredentialsException("Invalid username or password.");
+            throw new BadCredentialsException(BAD_CREDENTIALS);
         } catch (LockedException ex) {
-            throw new AccountLockedException("Account is locked. Please try again later.");
+            throw new AccountLockedException(LOCKED);
         } catch (DisabledException ex) {
             throw new AccountDisabledException("Your account has been disabled. Contact HR.");
         }
@@ -325,7 +337,37 @@ public class AuthServiceImpl implements AuthService {
         if (!Boolean.TRUE.equals(user.getIsActive()))
             throw new AccountDisabledException("Your account has been disabled. Contact HR.");
         if (Boolean.TRUE.equals(user.getIsLocked()) && !user.isAccountNonLocked())
-            throw new AccountLockedException("Account is locked. Try again in 30 minutes.");
+            throw new AccountLockedException(LOCKED);
+    }
+
+    /**
+     * A name with no account is answered exactly like a real one (same work, same words, and the same lock after
+     * five tries), so the sign-in page never tells which names exist.
+     */
+    private RuntimeException failUnknownName(String identifier, String password, String ip) {
+        String nameKey = NAME + identifier.toLowerCase(java.util.Locale.ROOT);
+        if (loginThrottle.failures(nameKey) >= LoginThrottle.MAX_FAILURES_PER_NAME) {
+            return new AccountLockedException(LOCKED); // a locked real account is refused before any password work too
+        }
+        // Same work as a real attempt, so response time does not reveal whether the user exists
+        passwordEncoder.matches(password, dummyHash());
+        // Free text typed by an anonymous caller: strip control characters and cap the length
+        String shown = LogText.clean(identifier);
+        audit.recordAs(shown, "LOGIN_FAILED", "USER", shown, "unknown user");
+        recordAddressFailure(ip);
+        if (loginThrottle.recordFailure(nameKey) >= LoginThrottle.MAX_FAILURES_PER_NAME) {
+            return new AccountLockedException(LOCKED_NOW);
+        }
+        return new BadCredentialsException(BAD_CREDENTIALS);
+    }
+
+    /** Counts a failed sign-in against the caller's address, and audits the moment that address gets blocked. */
+    private void recordAddressFailure(String ip) {
+        if (loginThrottle.recordFailure(ADDRESS + ip) == loginThrottle.maxFailuresPerAddress()) {
+            String shown = LogText.clean(String.valueOf(ip));
+            audit.recordAs(shown, "LOGIN_IP_BLOCKED", "IP", shown,
+                loginThrottle.maxFailuresPerAddress() + " failed sign-ins in " + LoginThrottle.WINDOW.toMinutes() + " minutes");
+        }
     }
 
     /**

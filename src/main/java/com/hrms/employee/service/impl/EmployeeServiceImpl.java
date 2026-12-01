@@ -297,6 +297,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         // Blocks e.g. TERMINATED -> ACTIVE via a plain update; rehires must
         // go through the dedicated reactivation endpoint instead.
         EmployeeRules.validateStatusTransition(employee, request);
+        String changed = changedFields(employee, request);
 
         // ── 4. Update employee fields ──────────────────────────
         // departmentId and designationId are deliberately NOT updated here —
@@ -333,6 +334,9 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee updated = employeeRepository.save(employee);
         log.info("Employee updated. ID: {}", updated.getId());
+        if (!changed.isEmpty()) {
+            audit.record("EMPLOYEE_UPDATED", "EMPLOYEE", id, "changed: " + changed);
+        }
 
         // ── 5. Update Auth User role if changed ────────────────
         // Only HR_ADMIN may change a user's role — HR_MANAGER must not be able
@@ -348,7 +352,10 @@ public class EmployeeServiceImpl implements EmployeeService {
                     && id.equals(accessGuard.currentEmployeeId())) {
                 accounts.requireNotDemotingSelf(id);
             }
+            UserRole before = accounts.roleOf(id).orElse(null);
             if (accounts.changeRole(updated, request.getRole())) {
+                audit.record("EMPLOYEE_ROLE_CHANGED", "EMPLOYEE", id,
+                    "login role " + before + " -> " + request.getRole().toUpperCase());
                 // The role lives on the login, not on the employee row: touch the row so its version moves and a
                 // form that was loaded before this role change can no longer be saved over it.
                 updated.setUpdatedAt(LocalDateTime.now());
@@ -473,6 +480,47 @@ public class EmployeeServiceImpl implements EmployeeService {
         // The list query fixes its own ORDER BY (employee code); sortBy / sortDir on the request
         // are accepted for compatibility but not applied, so the page is deliberately unsorted here.
         return PageRequest.of(page, size);
+    }
+
+    /**
+     * The fields an edit changes, compared the way they are stored, for the audit trail. Names only: the values are
+     * personal data. Status and type are not, so their old and new values are kept.
+     */
+    private static String changedFields(Employee e, UpdateEmployeeRequest r) {
+        java.util.Map<String, Boolean> differs = new java.util.LinkedHashMap<>();
+        differs.put("firstName", !java.util.Objects.equals(e.getFirstName(), r.getFirstName().trim()));
+        differs.put("firstNameAr", !java.util.Objects.equals(e.getFirstNameAr(), r.getFirstNameAr().trim()));
+        differs.put("middleName", !java.util.Objects.equals(e.getMiddleName(), r.getMiddleName()));
+        differs.put("middleNameAr", !java.util.Objects.equals(e.getMiddleNameAr(), r.getMiddleNameAr()));
+        differs.put("fourthName", !java.util.Objects.equals(e.getFourthName(), r.getFourthName()));
+        differs.put("fourthNameAr", !java.util.Objects.equals(e.getFourthNameAr(), r.getFourthNameAr()));
+        differs.put("lastName", !java.util.Objects.equals(e.getLastName(), r.getLastName().trim()));
+        differs.put("lastNameAr", !java.util.Objects.equals(e.getLastNameAr(), r.getLastNameAr().trim()));
+        differs.put("dateOfBirth", !java.util.Objects.equals(e.getDateOfBirth(), r.getDateOfBirth()));
+        differs.put("placeOfBirth", !java.util.Objects.equals(e.getPlaceOfBirth(), Strings.trimToNull(r.getPlaceOfBirth())));
+        differs.put("notes", !java.util.Objects.equals(e.getNotes(), Strings.trimToNull(r.getNotes())));
+        differs.put("gender", !java.util.Objects.equals(e.getGender(), r.getGender()));
+        differs.put("bloodGroup", !java.util.Objects.equals(e.getBloodGroup(), r.getBloodGroup()));
+        differs.put("maritalStatus", !java.util.Objects.equals(e.getMaritalStatus(), r.getMaritalStatus()));
+        differs.put("nationality", !java.util.Objects.equals(e.getNationality(), r.getNationality()));
+        differs.put("religion", !java.util.Objects.equals(e.getReligion(), r.getReligion()));
+        differs.put("profilePhotoUrl", r.getProfilePhotoUrl() != null
+            && !java.util.Objects.equals(e.getProfilePhotoUrl(), Strings.trimToNull(r.getProfilePhotoUrl())));
+        differs.put("personalEmail", !r.getPersonalEmail().trim().equalsIgnoreCase(String.valueOf(e.getPersonalEmail())));
+        differs.put("personalPhone", !java.util.Objects.equals(e.getPersonalPhone(), r.getPersonalPhone()));
+        differs.put("workPhone", !java.util.Objects.equals(e.getWorkPhone(), r.getWorkPhone()));
+        differs.put("hireDate", !java.util.Objects.equals(e.getHireDate(), r.getHireDate()));
+        differs.put("probationEndDate", !java.util.Objects.equals(e.getProbationEndDate(), r.getProbationEndDate()));
+        differs.put("confirmationDate", !java.util.Objects.equals(e.getConfirmationDate(), r.getConfirmationDate()));
+        java.util.List<String> names = new java.util.ArrayList<>(
+            differs.entrySet().stream().filter(java.util.Map.Entry::getValue).map(java.util.Map.Entry::getKey).toList());
+        if (e.getEmploymentType() != r.getEmploymentType()) {
+            names.add("employmentType " + e.getEmploymentType() + " -> " + r.getEmploymentType());
+        }
+        if (e.getEmploymentStatus() != r.getEmploymentStatus()) {
+            names.add("employmentStatus " + e.getEmploymentStatus() + " -> " + r.getEmploymentStatus());
+        }
+        return String.join(", ", names);
     }
 
     /** Escapes LIKE wildcards so a search for "50%" or "a_b" matches those characters literally. */

@@ -50,9 +50,11 @@ public class EmployeeIdentityInfoController {
      * PUT /api/v1/employees/{employeeId}/identity
      * Create or update identity info (upsert).
      * Single endpoint handles both create and update.
+     * HR_ADMIN only: identity numbers feed payroll and legal records, so an employee sees their own but cannot change
+     * them (an employee who could would also learn, from the duplicate check, whose number is whose).
      */
     @PutMapping
-    @PreAuthorize("@employeeAccessGuard.isSelfOrAdmin(#employeeId)")
+    @PreAuthorize("hasRole('HR_ADMIN')")
     public ResponseEntity<ApiResponse<IdentityInfoResponse>> saveIdentityInfo(
             @PathVariable Long employeeId,
             @Valid @RequestBody IdentityInfoRequest request) {

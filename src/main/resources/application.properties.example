@@ -56,6 +56,10 @@ hrms.jwt.refresh-reuse-grace-seconds=10
 hrms.auth.refresh-cookie.secure=${HRMS_REFRESH_COOKIE_SECURE:true}
 hrms.auth.refresh-cookie.same-site=${HRMS_REFRESH_COOKIE_SAME_SITE:Strict}
 
+# Failed sign-ins from one client address in 15 minutes before that address is refused for 15 minutes.
+# Staff who reach the server through one shared office address count as one address: raise it for them.
+hrms.auth.max-failures-per-address=${HRMS_MAX_FAILURES_PER_ADDRESS:20}
+
 # Behind the reverse proxy: trust X-Forwarded-* from the proxy only, so request.getRemoteAddr() is the real client.
 server.forward-headers-strategy=native
 

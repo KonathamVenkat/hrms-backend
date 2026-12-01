@@ -48,11 +48,23 @@ class AuthServiceImplTest {
 
     JwtTokenProvider jwt = mock(JwtTokenProvider.class);
 
+    /** A clock the test moves by hand, so the 15-minute windows are checked without waiting. */
+    static class TestClock extends java.time.Clock {
+        Instant now = Instant.parse("2026-12-01T08:00:00Z");
+        @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+        @Override public java.time.Clock withZone(java.time.ZoneId zone) { return this; }
+        @Override public Instant instant() { return now; }
+    }
+
+    TestClock clock = new TestClock();
+    com.hrms.auth.security.LoginThrottle throttle = new com.hrms.auth.security.LoginThrottle(clock);
+
     AuthServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new AuthServiceImpl(users, refreshTokens, jwt, authentication, encoder, audit);
+        service = new AuthServiceImpl(users, refreshTokens, jwt, authentication, encoder, audit, throttle);
+        when(http.getRemoteAddr()).thenReturn("10.0.0.9");
         ReflectionTestUtils.setField(service, "rotateRefreshToken", true);
         ReflectionTestUtils.setField(service, "reuseGraceSeconds", 10L);
         ReflectionTestUtils.setField(service, "refreshTokenExpiryMs", 604_800_000L);
@@ -160,6 +172,110 @@ class AuthServiceImplTest {
             () -> service.login(new LoginRequest("abc\r\nINFO forged", "guess"), http));
 
         verify(audit).recordAs(eq("abc??INFO forged"), eq("LOGIN_FAILED"), eq("USER"), eq("abc??INFO forged"), eq("unknown user"));
+    }
+
+    // ── login throttling: unknown names and one network ─────────
+
+    private void wrongLogin(String name) {
+        assertThrows(RuntimeException.class, () -> service.login(new LoginRequest(name, "guess"), http));
+    }
+
+    @Test
+    void anUnknownUsernameLocksAfterFiveTries_withTheSameMessagesAsARealAccount() {
+        when(users.findByUsernameOrEmailForUpdate("ghost")).thenReturn(Optional.empty());
+
+        for (int i = 1; i <= 4; i++) {
+            assertThrows(BadCredentialsException.class, () -> service.login(new LoginRequest("ghost", "guess"), http));
+        }
+        AccountLockedException fifth = assertThrows(AccountLockedException.class,
+            () -> service.login(new LoginRequest("ghost", "guess"), http));
+        AccountLockedException sixth = assertThrows(AccountLockedException.class,
+            () -> service.login(new LoginRequest("ghost", "guess"), http));
+
+        // The same words a real account gets: the fifth wrong password, then any try while locked.
+        when(users.findByUsernameOrEmailForUpdate("jaya")).thenReturn(Optional.of(user(false, null, 4)));
+        when(authentication.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
+        AccountLockedException realFifth = assertThrows(AccountLockedException.class,
+            () -> service.login(new LoginRequest("jaya", "guess"), http));
+        when(users.findByUsernameOrEmailForUpdate("jaya")).thenReturn(Optional.of(user(true, LocalDateTime.now(), 5)));
+        AccountLockedException realLocked = assertThrows(AccountLockedException.class,
+            () -> service.login(new LoginRequest("jaya", "guess"), http));
+
+        assertEquals(realFifth.getMessage(), fifth.getMessage());
+        assertEquals(realLocked.getMessage(), sixth.getMessage());
+        assertTrue(sixth.getMessage().contains("15 minutes"), sixth.getMessage());
+        verify(encoder, times(5)).matches(eq("guess"), any()); // no password work once the name is locked
+    }
+
+    @Test
+    void anUnknownUsernameIsLockedWhateverItsLetterCase() {
+        when(users.findByUsernameOrEmailForUpdate(any())).thenReturn(Optional.empty());
+        for (String name : new String[] {"ghost", "Ghost", "GHOST", "gHost", "ghosT"}) {
+            wrongLogin(name);
+        }
+
+        assertThrows(AccountLockedException.class, () -> service.login(new LoginRequest("ghost", "guess"), http));
+    }
+
+    @Test
+    void twentyFailedSignInsFromOneAddressBlockIt_evenForAnotherAccount() {
+        when(users.findByUsernameOrEmailForUpdate(any())).thenReturn(Optional.empty());
+        for (int i = 0; i < 20; i++) {
+            wrongLogin("name" + i); // a different name each time, so no single name locks
+        }
+
+        AccountLockedException ex = assertThrows(AccountLockedException.class,
+            () -> service.login(new LoginRequest("jaya", "right"), http));
+
+        assertTrue(ex.getMessage().contains("this network"), ex.getMessage());
+        verify(users, never()).findByUsernameOrEmailForUpdate("jaya");
+        verify(audit, times(1)).recordAs(any(), eq("LOGIN_IP_BLOCKED"), eq("IP"), eq("10.0.0.9"), any());
+    }
+
+    @Test
+    void wrongPasswordsOnARealAccountCountTowardsTheAddressBlockToo() {
+        when(users.findByUsernameOrEmailForUpdate(any())).thenReturn(Optional.of(user(false, null, 0)));
+        when(authentication.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
+        for (int i = 0; i < 20; i++) {
+            wrongLogin("jaya");
+        }
+
+        AccountLockedException ex = assertThrows(AccountLockedException.class,
+            () -> service.login(new LoginRequest("jaya", "guess"), http));
+        assertTrue(ex.getMessage().contains("this network"), ex.getMessage());
+    }
+
+    @Test
+    void anotherAddressIsNotBlocked_andTheBlockEndsAfterFifteenMinutes() {
+        when(users.findByUsernameOrEmailForUpdate(any())).thenReturn(Optional.empty());
+        for (int i = 0; i < 20; i++) {
+            wrongLogin("name" + i);
+        }
+
+        when(http.getRemoteAddr()).thenReturn("10.0.0.10");
+        assertThrows(BadCredentialsException.class, () -> service.login(new LoginRequest("other", "guess"), http));
+
+        when(http.getRemoteAddr()).thenReturn("10.0.0.9");
+        clock.now = clock.now.plusSeconds(15 * 60 + 1);
+        assertThrows(BadCredentialsException.class, () -> service.login(new LoginRequest("other2", "guess"), http));
+    }
+
+    @Test
+    void theAddressLimitCanBeRaised_forOfficesWhereEveryoneSharesOneAddress() {
+        service = new AuthServiceImpl(users, refreshTokens, jwt, authentication, encoder, audit,
+            new com.hrms.auth.security.LoginThrottle(100, clock));
+        when(users.findByUsernameOrEmailForUpdate(any())).thenReturn(Optional.empty());
+        for (int i = 0; i < 20; i++) {
+            wrongLogin("name" + i);
+        }
+
+        assertThrows(BadCredentialsException.class, () -> service.login(new LoginRequest("other", "guess"), http));
+    }
+
+    @Test
+    void anAccountLockEndsAfterFifteenMinutes() {
+        assertTrue(user(true, LocalDateTime.now().minusMinutes(16), 5).isAccountNonLocked());
+        assertFalse(user(true, LocalDateTime.now().minusMinutes(14), 5).isAccountNonLocked());
     }
 
     // ── refresh-token rotation ──────────────────────────────────

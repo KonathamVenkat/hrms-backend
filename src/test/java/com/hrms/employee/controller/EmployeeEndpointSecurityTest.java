@@ -115,8 +115,8 @@ class EmployeeEndpointSecurityTest {
 
     @Test
     @WithMockUser(roles = "HR_MANAGER")
-    void hrManagerCannotWriteAnotherEmployeesIdentityData() throws Exception {
-        when(accessGuard.isSelfOrAdmin(anyLong())).thenReturn(false);
+    void hrManagerCannotWriteIdentityData_evenTheirOwn() throws Exception {
+        // isSelfOrAdmin answers true in setUp (as for a caller on their own record): the role alone must refuse.
         mvc.perform(put("/api/v1/employees/7/identity")
                 .contentType(MediaType.APPLICATION_JSON).content(IDENTITY_BODY))
             .andExpect(status().isForbidden());
@@ -135,13 +135,12 @@ class EmployeeEndpointSecurityTest {
 
     @Test
     @WithMockUser(roles = "EMPLOYEE")
-    void employeeCanWriteTheirOwnIdentityData() throws Exception {
-        when(identityService.saveIdentityInfo(anyLong(), any())).thenReturn(
-            IdentityInfoResponse.builder().employeeId(7L).nationalId("123456789").masked(false).build());
+    void employeeCannotWriteTheirOwnIdentityData_onlyHrAdminChangesIdentityNumbers() throws Exception {
+        // isSelfOrAdmin answers true in setUp: the record is the caller's own, and the write is still refused.
         mvc.perform(put("/api/v1/employees/7/identity")
                 .contentType(MediaType.APPLICATION_JSON).content(IDENTITY_BODY))
-            .andExpect(status().isOk());
-        verify(accessGuard).isSelfOrAdmin(7L);
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(identityService);
     }
 
     @Test

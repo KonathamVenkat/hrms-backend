@@ -37,8 +37,14 @@ public class EmployeeDetailResponse {
     private String    gender;
     private String    bloodGroup;
     private String    maritalStatus;
+    private Long      nationalityId;
+    /** The nationality's English name from the master. */
     private String    nationality;
+    private String    nationalityNameAr;
+    private Long      religionId;
+    /** The religion's English name from the master. */
     private String    religion;
+    private String    religionNameAr;
     private String    profilePhotoUrl;
 
     // ── Contact ───────────────────────────────────────────────

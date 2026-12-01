@@ -21,16 +21,20 @@ public class CreateEmployeeRequest {
 
     @NotBlank(message = "First name is required")
     @Size(max = 100)
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "First name contains control or invisible characters")
     private String firstName;
 
     @NotBlank(message = "Arabic first name is required")
     @Size(max = 200)
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "Arabic first name contains control or invisible characters")
     private String firstNameAr;
 
     @Size(max = 100)
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "Middle name contains control or invisible characters")
     private String middleName;
 
     @Size(max = 200)
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "Arabic middle name contains control or invisible characters")
     private String middleNameAr;
 
     @Size(max = 100)
@@ -43,10 +47,12 @@ public class CreateEmployeeRequest {
 
     @NotBlank(message = "Last name is required")
     @Size(max = 100)
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "Last name contains control or invisible characters")
     private String lastName;
 
     @NotBlank(message = "Arabic last name is required")
     @Size(max = 200)
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "Arabic last name contains control or invisible characters")
     private String lastNameAr;
 
     @Size(max = 200, message = "Place of birth max 200 characters")
@@ -67,15 +73,14 @@ public class CreateEmployeeRequest {
     private BloodGroup bloodGroup;
     private MaritalStatus maritalStatus;
 
-    @Size(max = 100)
-    private String nationality;
+    /** A NATIONALITIES master id (optional); a newly chosen one must be active. */
+    private Long nationalityId;
 
-    @Size(max = 100)
-    private String religion;
+    /** A RELIGIONS master id (optional); a newly chosen one must be active. */
+    private Long religionId;
 
     // ── Contact Info ──────────────────────────────────────────
 
-    @NotBlank(message = "Personal email is required")
     @Email(message = "Invalid personal email format")
     @Size(max = 200)
     private String personalEmail;
@@ -92,9 +97,11 @@ public class CreateEmployeeRequest {
     private String workEmail;
 
     @Size(max = 30)
+    @Pattern(regexp = "^$|^(?=(?:\\D*\\d){7,15}\\D*$)\\+?[0-9 ()\\-]+$", message = "Personal phone must be 7 to 15 digits; only +, spaces, hyphens and brackets are allowed")
     private String personalPhone;
 
     @Size(max = 30)
+    @Pattern(regexp = "^$|^(?=(?:\\D*\\d){7,15}\\D*$)\\+?[0-9 ()\\-]+$", message = "Work phone must be 7 to 15 digits; only +, spaces, hyphens and brackets are allowed")
     private String workPhone;
 
     // ── Employment Info ───────────────────────────────────────

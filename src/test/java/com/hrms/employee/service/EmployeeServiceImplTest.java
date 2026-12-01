@@ -58,6 +58,8 @@ class EmployeeServiceImplTest {
     @Mock com.hrms.employee.service.DepartmentHeadService departmentHeads;
     @Mock com.hrms.employee.service.DepartmentSecretaryService departmentSecretaries;
     @Mock com.hrms.employee.service.OrganisationService organisationService;
+    @Mock com.hrms.employee.repository.NationalityRepository nationalities;
+    @Mock com.hrms.employee.repository.ReligionRepository religions;
 
     EmployeeServiceImpl service;
 
@@ -67,7 +69,8 @@ class EmployeeServiceImplTest {
             employeeRepository, employeeMapper, accessGuard,
             new WorkEmailGenerator(employeeRepository, authUserRepository, "nilepet.com"),
             new EmployeeLoginAccounts(authUserRepository, passwordEncoder, refreshTokens),
-            jobDetails, audit, departmentHeads, departmentSecretaries, organisationService);
+            jobDetails, audit, departmentHeads, departmentSecretaries, organisationService,
+            nationalities, religions);
     }
 
     @Test
@@ -583,6 +586,149 @@ class EmployeeServiceImplTest {
         runUpdate(req);
 
         verify(audit, never()).record(eq("EMPLOYEE_ROLE_CHANGED"), any(), any(), any());
+    }
+
+    // ── Personal e-mail is optional ─────────────────────────
+
+    @Test
+    void anEmployeeCanBeCreatedWithoutAPersonalEmail() {
+        loginAs("admin", "HR_ADMIN");
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "entityManager", mock(jakarta.persistence.EntityManager.class));
+        var saved = org.mockito.ArgumentCaptor.forClass(Employee.class);
+        when(employeeRepository.saveAndFlush(saved.capture())).thenAnswer(i -> {
+            Employee e = i.getArgument(0);
+            e.setId(9L);
+            return e;
+        });
+        CreateEmployeeRequest req = createRequest("EMPLOYEE", "Str0ngPass");
+        req.setPersonalEmail("  ");
+
+        service.createEmployee(req);
+
+        assertNull(saved.getValue().getPersonalEmail());
+        verify(employeeRepository, never()).existsByPersonalEmailIgnoreCase(any());
+    }
+
+    @Test
+    void anEditCanClearThePersonalEmail_andTheChangeIsAudited() {
+        loginAs("admin", "HR_ADMIN");
+        Employee e = unchangedEmployee();
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(e));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        UpdateEmployeeRequest req = updateRequest();
+        req.setPersonalEmail(null);
+
+        runUpdate(req);
+
+        assertNull(e.getPersonalEmail());
+        verify(employeeRepository, never()).existsByPersonalEmailIgnoreCaseAndIdNot(any(), any());
+        verify(audit).record(eq("EMPLOYEE_UPDATED"), eq("EMPLOYEE"), eq(5L), contains("personalEmail"));
+    }
+
+    @Test
+    void anEmployeeWithoutAPersonalEmailCanBeGivenOne() {
+        loginAs("admin", "HR_ADMIN");
+        Employee e = unchangedEmployee();
+        e.setPersonalEmail(null);
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(e));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        UpdateEmployeeRequest req = updateRequest();
+        req.setPersonalEmail(" New@Example.com ");
+
+        runUpdate(req);
+
+        assertEquals("new@example.com", e.getPersonalEmail());
+        verify(employeeRepository).existsByPersonalEmailIgnoreCaseAndIdNot("new@example.com", 5L);
+    }
+
+    // ── Nationality and religion come from their masters ─────
+
+    private void masters(long nationalityId, boolean nationalityActive, long religionId, boolean religionActive) {
+        when(nationalities.findById(nationalityId)).thenReturn(Optional.of(
+            com.hrms.employee.entity.Nationality.builder().id(nationalityId).isActive(nationalityActive).build()));
+        when(religions.findById(religionId)).thenReturn(Optional.of(
+            com.hrms.employee.entity.Religion.builder().id(religionId).isActive(religionActive).build()));
+    }
+
+    @Test
+    void aNewEmployeeTakesTheChosenNationalityAndReligionIds() {
+        loginAs("admin", "HR_ADMIN");
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "entityManager", mock(jakarta.persistence.EntityManager.class));
+        var saved = org.mockito.ArgumentCaptor.forClass(Employee.class);
+        when(employeeRepository.saveAndFlush(saved.capture())).thenAnswer(i -> {
+            Employee e = i.getArgument(0);
+            e.setId(9L);
+            return e;
+        });
+        masters(3L, true, 4L, true);
+        CreateEmployeeRequest req = createRequest("EMPLOYEE", "Str0ngPass");
+        req.setNationalityId(3L);
+        req.setReligionId(4L);
+
+        service.createEmployee(req);
+
+        assertEquals(3L, saved.getValue().getNationalityId());
+        assertEquals(4L, saved.getValue().getReligionId());
+    }
+
+    @Test
+    void anInactiveOrUnknownNationalityOrReligionIsRefused() {
+        loginAs("admin", "HR_ADMIN");
+        masters(3L, false, 4L, false);
+        when(nationalities.findById(99L)).thenReturn(Optional.empty());
+
+        CreateEmployeeRequest inactive = createRequest("EMPLOYEE", "Str0ngPass");
+        inactive.setNationalityId(3L);
+        assertEquals("NATIONALITY_INVALID",
+            assertThrows(BusinessRuleException.class, () -> service.createEmployee(inactive)).getRuleCode());
+
+        CreateEmployeeRequest unknown = createRequest("EMPLOYEE", "Str0ngPass");
+        unknown.setNationalityId(99L);
+        assertEquals("NATIONALITY_INVALID",
+            assertThrows(BusinessRuleException.class, () -> service.createEmployee(unknown)).getRuleCode());
+
+        CreateEmployeeRequest religion = createRequest("EMPLOYEE", "Str0ngPass");
+        religion.setReligionId(4L);
+        assertEquals("RELIGION_INVALID",
+            assertThrows(BusinessRuleException.class, () -> service.createEmployee(religion)).getRuleCode());
+        verify(employeeRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void anEditMayKeepANationalityThatWasSinceDeactivated_butNotPickOne() {
+        loginAs("admin", "HR_ADMIN");
+        Employee e = unchangedEmployee();
+        e.setNationalityId(3L);
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(e));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        masters(3L, false, 4L, false);
+        UpdateEmployeeRequest keep = updateRequest();
+        keep.setNationalityId(3L);
+
+        runUpdate(keep);
+        assertEquals(3L, e.getNationalityId());
+        verify(nationalities, never()).findById(any());
+
+        UpdateEmployeeRequest pick = updateRequest();
+        pick.setReligionId(4L);
+        assertEquals("RELIGION_INVALID",
+            assertThrows(BusinessRuleException.class, () -> service.updateEmployee(5L, pick)).getRuleCode());
+    }
+
+    @Test
+    void aChangedNationalityIsNamedInTheAuditTrail() {
+        loginAs("admin", "HR_ADMIN");
+        Employee e = unchangedEmployee();
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(e));
+        when(employeeRepository.save(any(Employee.class))).thenAnswer(i -> i.getArgument(0));
+        masters(3L, true, 4L, true);
+        UpdateEmployeeRequest req = updateRequest();
+        req.setNationalityId(3L);
+
+        runUpdate(req);
+
+        assertEquals(3L, e.getNationalityId());
+        verify(audit).record(eq("EMPLOYEE_UPDATED"), eq("EMPLOYEE"), eq(5L), contains("nationalityId"));
     }
 
     @Test

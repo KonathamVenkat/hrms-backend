@@ -97,7 +97,6 @@ class GeneralManagerAccessDbTest extends DatabaseTest {
 
     @Test
     void aGeneralManagerDoesNotBecomeHrOrAdmin() throws Exception {
-        asGm(get("/api/v1/employees/lookup")).andExpect(status().isForbidden());
         asGm(get("/api/v1/employees/" + other + "/exists")).andExpect(status().isForbidden());
         asGm(get("/api/v1/leave-requests")).andExpect(status().isForbidden());
         asGm(get("/api/v1/payroll/employee-salary/" + other + "/history")).andExpect(status().isForbidden());

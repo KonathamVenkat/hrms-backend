@@ -55,7 +55,7 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>,
                 e.PROFILE_PHOTO_URL      AS profilePhotoUrl,
                 e.EMPLOYMENT_STATUS      AS employmentStatus,
                 e.EMPLOYMENT_TYPE        AS employmentType,
-                e.NATIONALITY            AS nationality,
+                nat.NATIONALITIES_NAME   AS nationality,
                 TO_CHAR(e.HIRE_DATE, 'YYYY-MM-DD') AS hireDate,
                 e.IS_ACTIVE              AS isActive,
                 d.DEPT_ID                AS departmentId,
@@ -72,13 +72,22 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>,
                 ON d.DEPT_ID    = ejd.DEPARTMENT_ID
             LEFT JOIN HRMS.DESIGNATIONS dsig
                 ON dsig.DESIG_ID = ejd.DESIGNATION_ID
+            LEFT JOIN HRMS.NATIONALITIES nat
+                ON nat.NATIONALITY_ID = e.NATIONALITY_ID
             WHERE (:isActive IS NULL OR e.IS_ACTIVE = :isActive)
                 AND (
                     :keyword IS NULL OR :keyword = ''
-                    OR LOWER(e.FIRST_NAME)    LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
-                    OR LOWER(e.LAST_NAME)     LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR LOWER(e.FIRST_NAME || ' ' || e.LAST_NAME) LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR LOWER(e.FIRST_NAME || ' ' || e.MIDDLE_NAME || ' ' || e.LAST_NAME)
+                                              LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR e.FIRST_NAME_AR || ' ' || e.LAST_NAME_AR LIKE '%' || :keyword || '%' ESCAPE '\\'
+                    OR e.FIRST_NAME_AR || ' ' || e.MIDDLE_NAME_AR || ' ' || e.LAST_NAME_AR
+                                              LIKE '%' || :keyword || '%' ESCAPE '\\'
                     OR LOWER(e.WORK_EMAIL)    LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
                     OR LOWER(e.EMPLOYEE_CODE) LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR (LENGTH(REGEXP_REPLACE(:keyword, '[^0-9]', '')) >= 3 AND (
+                           REGEXP_REPLACE(e.PERSONAL_PHONE, '[^0-9]', '') LIKE '%' || REGEXP_REPLACE(:keyword, '[^0-9]', '') || '%'
+                        OR REGEXP_REPLACE(e.WORK_PHONE,     '[^0-9]', '') LIKE '%' || REGEXP_REPLACE(:keyword, '[^0-9]', '') || '%'))
                 )
                 AND (:departmentId IS NULL OR ejd.DEPARTMENT_ID = :departmentId)
                 AND (:status IS NULL OR e.EMPLOYMENT_STATUS = :status)
@@ -95,10 +104,17 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>,
             WHERE (:isActive IS NULL OR e.IS_ACTIVE = :isActive)
                 AND (
                     :keyword IS NULL OR :keyword = ''
-                    OR LOWER(e.FIRST_NAME)    LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
-                    OR LOWER(e.LAST_NAME)     LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR LOWER(e.FIRST_NAME || ' ' || e.LAST_NAME) LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR LOWER(e.FIRST_NAME || ' ' || e.MIDDLE_NAME || ' ' || e.LAST_NAME)
+                                              LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR e.FIRST_NAME_AR || ' ' || e.LAST_NAME_AR LIKE '%' || :keyword || '%' ESCAPE '\\'
+                    OR e.FIRST_NAME_AR || ' ' || e.MIDDLE_NAME_AR || ' ' || e.LAST_NAME_AR
+                                              LIKE '%' || :keyword || '%' ESCAPE '\\'
                     OR LOWER(e.WORK_EMAIL)    LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
                     OR LOWER(e.EMPLOYEE_CODE) LIKE LOWER('%' || :keyword || '%') ESCAPE '\\'
+                    OR (LENGTH(REGEXP_REPLACE(:keyword, '[^0-9]', '')) >= 3 AND (
+                           REGEXP_REPLACE(e.PERSONAL_PHONE, '[^0-9]', '') LIKE '%' || REGEXP_REPLACE(:keyword, '[^0-9]', '') || '%'
+                        OR REGEXP_REPLACE(e.WORK_PHONE,     '[^0-9]', '') LIKE '%' || REGEXP_REPLACE(:keyword, '[^0-9]', '') || '%'))
                 )
                 AND (:departmentId IS NULL OR ejd.DEPARTMENT_ID = :departmentId)
                 AND (:status IS NULL OR e.EMPLOYMENT_STATUS = :status)
@@ -197,8 +213,12 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>,
             e.GENDER                                  AS gender,
             e.BLOOD_GROUP                             AS bloodGroup,
             e.MARITAL_STATUS                          AS maritalStatus,
-            e.NATIONALITY                             AS nationality,
-            e.RELIGION                                AS religion,
+            e.NATIONALITY_ID                          AS nationalityId,
+            nat.NATIONALITIES_NAME                    AS nationality,
+            nat.NATIONALITIES_NAME_AR                 AS nationalityNameAr,
+            e.RELIGION_ID                             AS religionId,
+            rel.RELIGIONS_NAME                        AS religion,
+            rel.RELIGIONS_NAME_AR                     AS religionNameAr,
             e.PROFILE_PHOTO_URL                       AS profilePhotoUrl,
             e.PERSONAL_EMAIL                          AS personalEmail,
             e.WORK_EMAIL                              AS workEmail,
@@ -232,6 +252,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>,
             ON d.DEPT_ID    = ejd.DEPARTMENT_ID
         LEFT JOIN HRMS.DESIGNATIONS dsig
             ON dsig.DESIG_ID = ejd.DESIGNATION_ID
+        LEFT JOIN HRMS.NATIONALITIES nat
+            ON nat.NATIONALITY_ID = e.NATIONALITY_ID
+        LEFT JOIN HRMS.RELIGIONS rel
+            ON rel.RELIGION_ID = e.RELIGION_ID
         WHERE
             e.EMPLOYEE_ID = :id
         """,

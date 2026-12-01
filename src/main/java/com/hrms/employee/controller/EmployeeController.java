@@ -33,7 +33,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 
 /**
  * REST controller for all HRMS employee operations.
@@ -187,24 +186,6 @@ public class EmployeeController {
                 .data(result)
                 .statusCode(200)
                 .build()
-        );
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // GET /api/v1/employees/lookup  →  All active employees (for dropdowns)
-    // ──────────────────────────────────────────────────────────────────────────
-
-    @GetMapping("/lookup")
-    @PreAuthorize("hasAnyRole('HR_ADMIN', 'HR_MANAGER')")
-    @Operation(
-        summary     = "Get all active employees for lookup/autocomplete",
-        description = "Returns a lightweight list of all active employees. "
-                    + "Intended for Angular autocomplete fields and dropdown selectors "
-                    + "(e.g., manager selection, leave approver, payroll assignment)."
-    )
-    public ResponseEntity<ApiResponse<List<EmployeeSummaryResponse>>> getAllEmployeesForLookup() {
-        return ResponseEntity.ok(
-            ApiResponse.success(employeeService.getAllActiveEmployeesForLookup())
         );
     }
 

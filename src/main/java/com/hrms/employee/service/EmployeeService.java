@@ -8,7 +8,6 @@ import com.hrms.employee.dto.response.EmployeeDetailResponse;
 import com.hrms.employee.dto.response.EmployeeResponse;
 import com.hrms.employee.dto.response.EmployeeSummaryResponse;
 
-import java.util.List;
 
 /**
  * Service contract for all employee business operations.
@@ -76,13 +75,6 @@ public interface EmployeeService {
      */
     PagedResponse<EmployeeSummaryResponse> getEmployees(EmployeeFilterRequest filterRequest);
 
-    /**
-     * Returns a lightweight list of all active employees for autocomplete/lookup fields.
-     * No pagination — intended for dropdowns where the full list is needed client-side.
-     *
-     * @return  list of all active employee summaries
-     */
-    List<EmployeeSummaryResponse> getAllActiveEmployeesForLookup();
 
     // ──────────────────────────────────────────────────────────────────────────
     // Update

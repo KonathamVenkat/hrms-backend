@@ -20,7 +20,7 @@ import java.time.LocalDate;
  * date-range and multi-value filters cleanly.</p>
  *
  * <p>All fields are optional — only non-null fields are applied as filter criteria
- * via {@link com.hrms.employee.repository.specification.EmployeeSpecification}.</p>
+ * by {@code EmployeeRepository.findAllWithFilters}.</p>
  */
 @Data
 @Builder
@@ -33,10 +33,11 @@ public class EmployeeFilterRequest {
     // ──────────────────────────────────────────────────────────────────────────
 
     /**
-     * Free-text keyword search across firstName, lastName, employeeCode, workEmail.
-     * Passed to {@link com.hrms.employee.repository.EmployeeRepository#searchByKeyword}.
+     * Free-text search across the full name (English and Arabic), employee code, work e-mail and phone numbers
+     * (digits only, from 3 digits). Used by {@code EmployeeRepository.findAllWithFilters}.
      */
     @JsonProperty("keyword")
+    @jakarta.validation.constraints.Size(max = 100, message = "Search text max 100 characters")
     private String keyword;
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -51,13 +52,6 @@ public class EmployeeFilterRequest {
 
     @JsonProperty("employmentType")
     private EmploymentType employmentType;
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Demographic filters
-    // ──────────────────────────────────────────────────────────────────────────
-
-    @JsonProperty("nationality")
-    private String nationality;
 
     // ──────────────────────────────────────────────────────────────────────────
     // Date range filters (Angular MatDateRangePicker)

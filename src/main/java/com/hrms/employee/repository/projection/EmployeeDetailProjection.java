@@ -24,8 +24,12 @@ public interface EmployeeDetailProjection {
     String getGender();
     String getBloodGroup();
     String getMaritalStatus();
+    Long   getNationalityId();
     String getNationality();
+    String getNationalityNameAr();
+    Long   getReligionId();
     String getReligion();
+    String getReligionNameAr();
     String getProfilePhotoUrl();
     String getPersonalEmail();
     String getWorkEmail();

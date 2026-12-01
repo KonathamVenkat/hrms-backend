@@ -44,8 +44,8 @@ public class EmployeeResponse {
     private String    gender;
     private String    bloodGroup;
     private String    maritalStatus;
-    private String    nationality;
-    private String    religion;
+    private Long      nationalityId;
+    private Long      religionId;
     private String    profilePhotoUrl;
     private String    personalEmail;
     private String    workEmail;

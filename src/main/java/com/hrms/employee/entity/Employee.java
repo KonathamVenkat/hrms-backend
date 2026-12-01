@@ -179,16 +179,18 @@ public class Employee extends Auditable {
     private MaritalStatus maritalStatus;
 
     /**
-     * Maps to Oracle: NATIONALITY VARCHAR2(100) — nullable
+     * Maps to Oracle: NATIONALITY_ID NUMBER(20) — nullable, FK to NATIONALITIES (V34). The old NATIONALITY text
+     * column is kept one release for safety and is no longer written.
      */
-    @Column(name = "NATIONALITY", length = 100)
-    private String nationality;
+    @Column(name = "NATIONALITY_ID")
+    private Long nationalityId;
 
     /**
-     * Maps to Oracle: RELIGION VARCHAR2(100) — nullable
+     * Maps to Oracle: RELIGION_ID NUMBER(20) — nullable, FK to RELIGIONS (V34). The old RELIGION text column is kept
+     * one release for safety and is no longer written.
      */
-    @Column(name = "RELIGION", length = 100)
-    private String religion;
+    @Column(name = "RELIGION_ID")
+    private Long religionId;
 
     /**
      * URL to the employee's profile photo (stored externally, e.g., S3/Azure Blob).
@@ -202,9 +204,9 @@ public class Employee extends Auditable {
     // ──────────────────────────────────────────────────────────────────────────
 
     /**
-     * Maps to Oracle: PERSONAL_EMAIL VARCHAR2(200) NOT NULL UNIQUE
+     * Maps to Oracle: PERSONAL_EMAIL VARCHAR2(200) UNIQUE, nullable since V34 (not every employee has one)
      */
-    @Column(name = "PERSONAL_EMAIL", nullable = false, unique = true, length = 200)
+    @Column(name = "PERSONAL_EMAIL", unique = true, length = 200)
     private String personalEmail;
 
     /**

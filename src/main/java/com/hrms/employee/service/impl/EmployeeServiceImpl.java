@@ -21,9 +21,10 @@ import com.hrms.employee.entity.Employee;
 import com.hrms.employee.mapper.EmployeeMapper;
 import com.hrms.employee.repository.EmployeeJobDetailsRepository;
 import com.hrms.employee.repository.EmployeeRepository;
+import com.hrms.employee.repository.NationalityRepository;
+import com.hrms.employee.repository.ReligionRepository;
 import com.hrms.employee.repository.projection.EmployeeDetailProjection;
 import com.hrms.employee.repository.projection.EmployeeListProjection;
-import com.hrms.employee.repository.specification.EmployeeSpecification;
 import com.hrms.employee.service.DepartmentHeadService;
 import com.hrms.employee.service.DepartmentSecretaryService;
 import com.hrms.employee.service.OrganisationService;
@@ -41,7 +42,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 /**
  * Primary implementation of {@link EmployeeService}: the employee lifecycle (create, update,
@@ -71,6 +71,8 @@ public class EmployeeServiceImpl implements EmployeeService {
     private final DepartmentHeadService departmentHeads;
     private final DepartmentSecretaryService departmentSecretaries;
     private final OrganisationService organisationService;
+    private final NationalityRepository nationalities;
+    private final ReligionRepository religions;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -111,8 +113,10 @@ public class EmployeeServiceImpl implements EmployeeService {
         if (employeeRepository.existsByWorkEmailIgnoreCase(workEmail)) {
             throw new DuplicateResourceException("Employee", "workEmail", workEmail);
         }
-        if (employeeRepository.existsByPersonalEmailIgnoreCase(request.getPersonalEmail())) {
-            throw new DuplicateResourceException("Employee", "personalEmail", request.getPersonalEmail());
+        // The personal e-mail is optional (not every employee has one); when given it is unique.
+        String personalEmail = normalEmail(request.getPersonalEmail());
+        if (personalEmail != null && employeeRepository.existsByPersonalEmailIgnoreCase(personalEmail)) {
+            throw new DuplicateResourceException("Employee", "personalEmail", personalEmail);
         }
         if (accounts.usernameTaken(request.getUsername())) {
             throw new DuplicateResourceException("AuthUser", "username", request.getUsername());
@@ -128,6 +132,7 @@ public class EmployeeServiceImpl implements EmployeeService {
             request.getProbationEndDate(),
             request.getConfirmationDate()
         );
+        requireActiveMasters(request.getNationalityId(), request.getReligionId());
 
         // ── 3b. Initial status restriction ─────────────────────
         // A brand-new employee can only start on PROBATION or ACTIVE — the
@@ -160,9 +165,9 @@ public class EmployeeServiceImpl implements EmployeeService {
             .gender(request.getGender())
             .bloodGroup(request.getBloodGroup())
             .maritalStatus(request.getMaritalStatus())
-            .nationality(request.getNationality())
-            .religion(request.getReligion())
-            .personalEmail(request.getPersonalEmail().trim().toLowerCase())
+            .nationalityId(request.getNationalityId())
+            .religionId(request.getReligionId())
+            .personalEmail(personalEmail)
             .workEmail(workEmail)
             .personalPhone(request.getPersonalPhone())
             .workPhone(request.getWorkPhone())
@@ -201,12 +206,6 @@ public class EmployeeServiceImpl implements EmployeeService {
             .findByEmployeeCodeIgnoreCase(employeeCode)
             .orElseThrow(() -> new ResourceNotFoundException("Employee", "employeeCode", employeeCode));
         return employeeMapper.toResponse(employee);
-    }
-
-    @Override
-    public List<EmployeeSummaryResponse> getAllActiveEmployeesForLookup() {
-        List<Employee> employees = employeeRepository.findAll(EmployeeSpecification.isActive());
-        return employeeMapper.toSummaryResponseList(employees);
     }
 
     @Override
@@ -278,11 +277,10 @@ public class EmployeeServiceImpl implements EmployeeService {
         Versions.requireCurrent(request.getVersion(), employee.getVersion());
 
         // ── 2. Personal email uniqueness check (allow same) ────
-        if (!employee.getPersonalEmail().equalsIgnoreCase(request.getPersonalEmail())
-                && employeeRepository.existsByPersonalEmailIgnoreCaseAndIdNot(
-                    request.getPersonalEmail(), id)) {
-            throw new DuplicateResourceException(
-                "Employee", "personalEmail", request.getPersonalEmail());
+        String personalEmail = normalEmail(request.getPersonalEmail());
+        if (personalEmail != null && !personalEmail.equalsIgnoreCase(employee.getPersonalEmail())
+                && employeeRepository.existsByPersonalEmailIgnoreCaseAndIdNot(personalEmail, id)) {
+            throw new DuplicateResourceException("Employee", "personalEmail", personalEmail);
         }
 
         // ── 3. Date validations ────────────────────────────────
@@ -297,6 +295,9 @@ public class EmployeeServiceImpl implements EmployeeService {
         // Blocks e.g. TERMINATED -> ACTIVE via a plain update; rehires must
         // go through the dedicated reactivation endpoint instead.
         EmployeeRules.validateStatusTransition(employee, request);
+        requireActiveMasters(
+            java.util.Objects.equals(request.getNationalityId(), employee.getNationalityId()) ? null : request.getNationalityId(),
+            java.util.Objects.equals(request.getReligionId(), employee.getReligionId()) ? null : request.getReligionId());
         String changed = changedFields(employee, request);
 
         // ── 4. Update employee fields ──────────────────────────
@@ -316,14 +317,14 @@ public class EmployeeServiceImpl implements EmployeeService {
         employee.setGender(request.getGender());
         employee.setBloodGroup(request.getBloodGroup());
         employee.setMaritalStatus(request.getMaritalStatus());
-        employee.setNationality(request.getNationality());
-        employee.setReligion(request.getReligion());
+        employee.setNationalityId(request.getNationalityId());
+        employee.setReligionId(request.getReligionId());
         // The photo address is written by the photo upload and removed by the photo delete; an edit that does not
         // send it must leave it alone (the form never does), and an explicit blank still clears it.
         if (request.getProfilePhotoUrl() != null) {
             employee.setProfilePhotoUrl(EmployeeRules.validatePhotoUrl(request.getProfilePhotoUrl(), id));
         }
-        employee.setPersonalEmail(request.getPersonalEmail().trim().toLowerCase());
+        employee.setPersonalEmail(personalEmail);
         employee.setPersonalPhone(request.getPersonalPhone());
         employee.setWorkPhone(request.getWorkPhone());
         employee.setHireDate(request.getHireDate());
@@ -502,11 +503,11 @@ public class EmployeeServiceImpl implements EmployeeService {
         differs.put("gender", !java.util.Objects.equals(e.getGender(), r.getGender()));
         differs.put("bloodGroup", !java.util.Objects.equals(e.getBloodGroup(), r.getBloodGroup()));
         differs.put("maritalStatus", !java.util.Objects.equals(e.getMaritalStatus(), r.getMaritalStatus()));
-        differs.put("nationality", !java.util.Objects.equals(e.getNationality(), r.getNationality()));
-        differs.put("religion", !java.util.Objects.equals(e.getReligion(), r.getReligion()));
+        differs.put("nationalityId", !java.util.Objects.equals(e.getNationalityId(), r.getNationalityId()));
+        differs.put("religionId", !java.util.Objects.equals(e.getReligionId(), r.getReligionId()));
         differs.put("profilePhotoUrl", r.getProfilePhotoUrl() != null
             && !java.util.Objects.equals(e.getProfilePhotoUrl(), Strings.trimToNull(r.getProfilePhotoUrl())));
-        differs.put("personalEmail", !r.getPersonalEmail().trim().equalsIgnoreCase(String.valueOf(e.getPersonalEmail())));
+        differs.put("personalEmail", !java.util.Objects.equals(e.getPersonalEmail(), normalEmail(r.getPersonalEmail())));
         differs.put("personalPhone", !java.util.Objects.equals(e.getPersonalPhone(), r.getPersonalPhone()));
         differs.put("workPhone", !java.util.Objects.equals(e.getWorkPhone(), r.getWorkPhone()));
         differs.put("hireDate", !java.util.Objects.equals(e.getHireDate(), r.getHireDate()));
@@ -521,6 +522,27 @@ public class EmployeeServiceImpl implements EmployeeService {
             names.add("employmentStatus " + e.getEmploymentStatus() + " -> " + r.getEmploymentStatus());
         }
         return String.join(", ", names);
+    }
+
+    /**
+     * A nationality or religion chosen on the form must exist and be active (null = none chosen, or kept as it was:
+     * an employee may keep one that was deactivated since).
+     */
+    private void requireActiveMasters(Long nationalityId, Long religionId) {
+        if (nationalityId != null && !nationalities.findById(nationalityId)
+                .map(n -> Boolean.TRUE.equals(n.getIsActive())).orElse(false)) {
+            throw new BusinessRuleException("NATIONALITY_INVALID", "Choose an active nationality.");
+        }
+        if (religionId != null && !religions.findById(religionId)
+                .map(r -> Boolean.TRUE.equals(r.getIsActive())).orElse(false)) {
+            throw new BusinessRuleException("RELIGION_INVALID", "Choose an active religion.");
+        }
+    }
+
+    /** The personal e-mail as stored: trimmed and lower case, or null when none was given. */
+    private static String normalEmail(String email) {
+        String trimmed = Strings.trimToNull(email);
+        return trimmed == null ? null : trimmed.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** Escapes LIKE wildcards so a search for "50%" or "a_b" matches those characters literally. */

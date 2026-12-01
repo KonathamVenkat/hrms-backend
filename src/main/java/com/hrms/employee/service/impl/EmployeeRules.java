@@ -6,11 +6,16 @@ import com.hrms.employee.entity.Employee;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
+import java.time.Period;
 
 /** Stateless validation rules for employee records, kept apart from the service that applies them. */
 public final class EmployeeRules {
 
     private EmployeeRules() {}
+
+    /** Youngest and oldest an employee may be on the hire date (HR decision, 2026-12-01). */
+    public static final int MIN_AGE_AT_HIRE = 18;
+    public static final int MAX_AGE_AT_HIRE = 70;
 
     public static void validateEmploymentDates(
             LocalDate dob,
@@ -21,6 +26,14 @@ public final class EmployeeRules {
         if (dob != null && hireDate != null && hireDate.isBefore(dob)) {
             throw new BusinessRuleException(
                 "INVALID_HIRE_DATE", "Hire date cannot be before date of birth.");
+        }
+        if (dob != null && hireDate != null) {
+            int ageAtHire = Period.between(dob, hireDate).getYears();
+            if (ageAtHire < MIN_AGE_AT_HIRE || ageAtHire > MAX_AGE_AT_HIRE) {
+                throw new BusinessRuleException("AGE_AT_HIRE",
+                    "On the hire date the employee must be between " + MIN_AGE_AT_HIRE + " and "
+                        + MAX_AGE_AT_HIRE + " years old.");
+            }
         }
         if (hireDate != null && probationEnd != null && probationEnd.isBefore(hireDate)) {
             throw new BusinessRuleException(

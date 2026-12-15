@@ -141,6 +141,21 @@ class EmployeeLoginAccountsTest {
     }
 
     @Test
+    void whenTheDatabaseIndexCatchesASimultaneousSecondCeoItReadsAsRoleAlreadyHeld() {
+        AuthUser target = login(77, 5, UserRole.EMPLOYEE);
+        when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(target));
+        when(authUsers.findActiveByRoleForUpdate(UserRole.CEO)).thenReturn(List.of()); // the other one is not committed yet
+        when(authUsers.saveAndFlush(target)).thenThrow(new org.springframework.dao.DataIntegrityViolationException(
+            "ORA-00001: unique constraint (HRMS.UQ_AUTH_USERS_ONE_GM_CEO) violated"));
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class,
+            () -> accounts.changeRole(Employee.builder().id(5L).build(), "CEO"));
+
+        assertEquals("ROLE_ALREADY_HELD", ex.getRuleCode());
+        verifyNoInteractions(refreshTokens);
+    }
+
+    @Test
     void otherRolesAreNotLimitedToOneHolder() {
         AuthUser target = login(77, 5, UserRole.EMPLOYEE);
         when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(target));

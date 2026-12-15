@@ -10,6 +10,7 @@ import com.hrms.employee.dto.request.CreateEmployeeRequest;
 import com.hrms.employee.entity.Employee;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +32,8 @@ public class EmployeeLoginAccounts {
 
     /** Roles only one active login may hold: the approval workflow sends their steps to that one person. */
     private static final Set<UserRole> SINGLE_HOLDER_ROLES = EnumSet.of(UserRole.GENERAL_MANAGER, UserRole.CEO);
+    /** V37: the database's own guard for {@link #SINGLE_HOLDER_ROLES}. */
+    private static final String ONE_HOLDER_INDEX = "UQ_AUTH_USERS_ONE_GM_CEO";
 
     private final AuthUserRepository authUserRepository;
     private final PasswordEncoder passwordEncoder;
@@ -72,7 +75,7 @@ public class EmployeeLoginAccounts {
             .createdAt(LocalDateTime.now())
             .build();
 
-        authUserRepository.save(authUser);
+        saveLogin(authUser);
         log.info("AuthUser created for employee ID: {}", employee.getId());
     }
 
@@ -110,7 +113,7 @@ public class EmployeeLoginAccounts {
                 requireRoleFree(newRole, employee.getId());
                 authUser.setRole(newRole);
                 authUser.setUpdatedAt(LocalDateTime.now());
-                authUserRepository.save(authUser);
+                saveLogin(authUser);
                 refreshTokenRepository.revokeAllByUserId(authUser.getUserId());
                 log.info("Updated auth user role to {} for employee {}", newRole, employee.getId());
                 return true;
@@ -151,7 +154,7 @@ public class EmployeeLoginAccounts {
             }
             authUser.setUpdatedBy(updatedBy);
             authUser.setUpdatedAt(LocalDateTime.now());
-            authUserRepository.save(authUser);
+            saveLogin(authUser);
             refreshTokenRepository.revokeAllByUserId(authUser.getUserId());
             log.info("AuthUser for employee ID: {} {} alongside employee",
                 employeeId, active ? "reactivated" : "deactivated");
@@ -178,21 +181,43 @@ public class EmployeeLoginAccounts {
     /**
      * The approval workflow sends General Manager and CEO steps to the one person holding that role, so only one
      * active login may hold each. Refuses giving {@code role} to {@code employeeId} while another active login holds
-     * it. The current holders are locked for update while this runs.
+     * it. The current holders are locked for update while this runs; when there is no holder yet there is nothing to
+     * lock, and the unique index V37 refuses the second of two simultaneous assignments (see {@link #saveLogin}).
      */
     private void requireRoleFree(UserRole role, Long employeeId) {
         if (!SINGLE_HOLDER_ROLES.contains(role)) {
             return;
         }
-        // shortcut: with no current holder there is no row to lock, so two HR_ADMINs giving the role to two people
-        // at the same instant could both pass; a unique index on the active holder would close that.
         boolean heldByAnother = authUserRepository.findActiveByRoleForUpdate(role).stream()
             .anyMatch(u -> !java.util.Objects.equals(u.getEmployeeId(), employeeId));
         if (heldByAnother) {
-            throw new BusinessRuleException("ROLE_ALREADY_HELD",
-                "Another active employee already has the " + role + " role. Change that employee's role or "
-                    + "deactivate them first.");
+            throw roleAlreadyHeld(role);
         }
+    }
+
+    /**
+     * Saves a login. One that now actively holds a single-holder role is written at once, so the unique index
+     * {@value #ONE_HOLDER_INDEX} refuses a second holder here, as ROLE_ALREADY_HELD, and not later at commit.
+     */
+    private void saveLogin(AuthUser login) {
+        if (!SINGLE_HOLDER_ROLES.contains(login.getRole()) || !Boolean.TRUE.equals(login.getIsActive())) {
+            authUserRepository.save(login);
+            return;
+        }
+        try {
+            authUserRepository.saveAndFlush(login);
+        } catch (DataIntegrityViolationException e) {
+            if (!String.valueOf(e.getMostSpecificCause().getMessage()).contains(ONE_HOLDER_INDEX)) {
+                throw e;
+            }
+            throw roleAlreadyHeld(login.getRole());
+        }
+    }
+
+    private static BusinessRuleException roleAlreadyHeld(UserRole role) {
+        return new BusinessRuleException("ROLE_ALREADY_HELD",
+            "Another active employee already has the " + role + " role. Change that employee's role or "
+                + "deactivate them first.");
     }
 
     private static String buildFullName(String first, String middle, String last) {

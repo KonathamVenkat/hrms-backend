@@ -46,6 +46,26 @@ class EmployeeRequestValidationTest {
             .build();
     }
 
+    // ── Roles HR may give on the form ───────────────────────
+
+    @Test
+    void generalManagerAndCeoMayBeGiven_butNotSystemAdmin_onCreateAndOnEdit() {
+        for (String role : new String[]{"GENERAL_MANAGER", "CEO"}) {
+            CreateEmployeeRequest c = create();
+            c.setRole(role);
+            UpdateEmployeeRequest u = update();
+            u.setRole(role);
+            assertTrue(refused(c).isEmpty(), role);
+            assertTrue(refused(u).isEmpty(), role);
+        }
+        CreateEmployeeRequest admin = create();
+        admin.setRole("SYSTEM_ADMIN");
+        UpdateEmployeeRequest adminEdit = update();
+        adminEdit.setRole("SYSTEM_ADMIN");
+        assertEquals(Set.of("role"), refused(admin));
+        assertEquals(Set.of("role"), refused(adminEdit));
+    }
+
     // ── Personal e-mail is optional ─────────────────────────
 
     @Test

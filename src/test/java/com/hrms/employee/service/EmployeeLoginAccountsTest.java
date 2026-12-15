@@ -85,6 +85,70 @@ class EmployeeLoginAccountsTest {
         verify(refreshTokens).revokeAllByUserId(77L);
     }
 
+    // ── One active General Manager and one active CEO ────────
+
+    @Test
+    void makingASecondActiveGeneralManagerIsRefused() {
+        AuthUser target = login(77, 5, UserRole.EMPLOYEE);
+        when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(target));
+        when(authUsers.findActiveByRoleForUpdate(UserRole.GENERAL_MANAGER)).thenReturn(List.of(login(78, 6, UserRole.GENERAL_MANAGER)));
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class,
+            () -> accounts.changeRole(Employee.builder().id(5L).build(), "GENERAL_MANAGER"));
+
+        assertEquals("ROLE_ALREADY_HELD", ex.getRuleCode());
+        assertEquals(UserRole.EMPLOYEE, target.getRole());
+        verifyNoInteractions(refreshTokens);
+    }
+
+    @Test
+    void theCeoRoleCanBeGivenWhenNobodyActiveHoldsIt() {
+        AuthUser target = login(77, 5, UserRole.EMPLOYEE);
+        when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(target));
+        when(authUsers.findActiveByRoleForUpdate(UserRole.CEO)).thenReturn(List.of());
+
+        assertTrue(accounts.changeRole(Employee.builder().id(5L).build(), "CEO"));
+        assertEquals(UserRole.CEO, target.getRole());
+    }
+
+    @Test
+    void creatingASecondCeoIsRefusedBeforeTheLoginIsSaved() {
+        when(authUsers.findActiveByRoleForUpdate(UserRole.CEO)).thenReturn(List.of(login(78, 6, UserRole.CEO)));
+        var request = new com.hrms.employee.dto.request.CreateEmployeeRequest();
+        request.setFirstName("A");
+        request.setLastName("B");
+        request.setUsername("ab");
+        request.setPassword("x");
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class,
+            () -> accounts.create(Employee.builder().id(5L).build(), request, UserRole.CEO, "ab@x"));
+
+        assertEquals("ROLE_ALREADY_HELD", ex.getRuleCode());
+        org.mockito.Mockito.verify(authUsers, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void bringingBackAFormerGeneralManagerWhileAnotherIsActiveIsRefused() {
+        AuthUser former = login(77, 5, UserRole.GENERAL_MANAGER);
+        former.setIsActive(false);
+        when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(former));
+        when(authUsers.findActiveByRoleForUpdate(UserRole.GENERAL_MANAGER)).thenReturn(List.of(login(78, 6, UserRole.GENERAL_MANAGER)));
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> accounts.setActive(5L, true, "admin"));
+
+        assertEquals("ROLE_ALREADY_HELD", ex.getRuleCode());
+        assertFalse(former.getIsActive());
+    }
+
+    @Test
+    void otherRolesAreNotLimitedToOneHolder() {
+        AuthUser target = login(77, 5, UserRole.EMPLOYEE);
+        when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(target));
+
+        assertTrue(accounts.changeRole(Employee.builder().id(5L).build(), "HR_MANAGER"));
+        org.mockito.Mockito.verify(authUsers, org.mockito.Mockito.never()).findActiveByRoleForUpdate(UserRole.HR_MANAGER);
+    }
+
     @Test
     void onlyAnHrAdminIsCheckedForTheLastAdminRule() {
         when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(login(77, 5, UserRole.HR_MANAGER)));

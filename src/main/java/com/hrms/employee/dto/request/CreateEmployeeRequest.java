@@ -143,7 +143,7 @@ public class CreateEmployeeRequest {
     private String password;
 
     @NotBlank(message = "Role is required")
-    @Pattern(regexp = "^(HR_ADMIN|HR_MANAGER|EMPLOYEE)$",
-             message = "Role must be HR_ADMIN, HR_MANAGER, or EMPLOYEE")
+    @Pattern(regexp = "^(HR_ADMIN|HR_MANAGER|EMPLOYEE|GENERAL_MANAGER|CEO)$",
+             message = "Role must be HR_ADMIN, HR_MANAGER, EMPLOYEE, GENERAL_MANAGER or CEO")
     private String role;
 }

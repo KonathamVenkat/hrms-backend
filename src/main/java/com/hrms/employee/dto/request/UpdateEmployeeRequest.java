@@ -114,8 +114,8 @@ public class UpdateEmployeeRequest {
     private Long designationId;
 
     // ── Auth User role (updatable) ────────────────────────────
-    @Pattern(regexp = "^(HR_ADMIN|HR_MANAGER|EMPLOYEE)$",
-             message = "Role must be HR_ADMIN, HR_MANAGER, or EMPLOYEE")
+    @Pattern(regexp = "^(HR_ADMIN|HR_MANAGER|EMPLOYEE|GENERAL_MANAGER|CEO)$",
+             message = "Role must be HR_ADMIN, HR_MANAGER, EMPLOYEE, GENERAL_MANAGER or CEO")
     private String role;
 
     /** The version the screen was loaded with. Required: a missing or stale version is refused (409). */

@@ -14,8 +14,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The login account (AUTH_USERS row) that goes with an employee: creating it, keeping its role and
@@ -26,6 +28,9 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class EmployeeLoginAccounts {
+
+    /** Roles only one active login may hold: the approval workflow sends their steps to that one person. */
+    private static final Set<UserRole> SINGLE_HOLDER_ROLES = EnumSet.of(UserRole.GENERAL_MANAGER, UserRole.CEO);
 
     private final AuthUserRepository authUserRepository;
     private final PasswordEncoder passwordEncoder;
@@ -45,6 +50,7 @@ public class EmployeeLoginAccounts {
 
     /** Creates the login for a newly saved employee. HR chose the password, so it must be changed at first sign-in. */
     public void create(Employee employee, CreateEmployeeRequest request, UserRole role, String workEmail) {
+        requireRoleFree(role, employee.getId());
         String fullNameEn = buildFullName(
             request.getFirstName().trim(),
             request.getMiddleName(),
@@ -94,13 +100,14 @@ public class EmployeeLoginAccounts {
         } catch (IllegalArgumentException e) {
             throw new BusinessRuleException(
                 "INVALID_ROLE",
-                "Invalid role: '" + roleStr + "'. Allowed values: HR_ADMIN, HR_MANAGER, EMPLOYEE");
+                "Invalid role: '" + roleStr + "'. Allowed values: HR_ADMIN, HR_MANAGER, EMPLOYEE, GENERAL_MANAGER, CEO");
         }
         return authUserRepository.findByEmployeeId(employee.getId())
             .map(authUser -> {
                 if (authUser.getRole().equals(newRole)) {
                     return false;
                 }
+                requireRoleFree(newRole, employee.getId());
                 authUser.setRole(newRole);
                 authUser.setUpdatedAt(LocalDateTime.now());
                 authUserRepository.save(authUser);
@@ -132,6 +139,9 @@ public class EmployeeLoginAccounts {
      */
     public void setActive(Long employeeId, boolean active, String updatedBy) {
         authUserRepository.findByEmployeeId(employeeId).ifPresent(authUser -> {
+            if (active) {
+                requireRoleFree(authUser.getRole(), employeeId);
+            }
             authUser.setIsActive(active);
             if (active) {
                 authUser.setMustChangePassword(1);
@@ -162,6 +172,26 @@ public class EmployeeLoginAccounts {
         if (targetIsActiveAdmin && !anotherAdmin) {
             throw new BusinessRuleException("LAST_HR_ADMIN",
                 "This is the last active HR_ADMIN. Make another employee an HR_ADMIN first.");
+        }
+    }
+
+    /**
+     * The approval workflow sends General Manager and CEO steps to the one person holding that role, so only one
+     * active login may hold each. Refuses giving {@code role} to {@code employeeId} while another active login holds
+     * it. The current holders are locked for update while this runs.
+     */
+    private void requireRoleFree(UserRole role, Long employeeId) {
+        if (!SINGLE_HOLDER_ROLES.contains(role)) {
+            return;
+        }
+        // shortcut: with no current holder there is no row to lock, so two HR_ADMINs giving the role to two people
+        // at the same instant could both pass; a unique index on the active holder would close that.
+        boolean heldByAnother = authUserRepository.findActiveByRoleForUpdate(role).stream()
+            .anyMatch(u -> !java.util.Objects.equals(u.getEmployeeId(), employeeId));
+        if (heldByAnother) {
+            throw new BusinessRuleException("ROLE_ALREADY_HELD",
+                "Another active employee already has the " + role + " role. Change that employee's role or "
+                    + "deactivate them first.");
         }
     }
 

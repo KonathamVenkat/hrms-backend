@@ -97,7 +97,7 @@ public class EmployeeServiceImpl implements EmployeeService {
             throw new BusinessRuleException(
                 "INVALID_ROLE",
                 "Invalid role: '" + request.getRole() +
-                "'. Allowed values: HR_ADMIN, HR_MANAGER, EMPLOYEE");
+                "'. Allowed values: HR_ADMIN, HR_MANAGER, EMPLOYEE, GENERAL_MANAGER, CEO");
         }
         if (userRole != UserRole.EMPLOYEE && !isCurrentUserHrAdmin()) {
             throw new org.springframework.security.access.AccessDeniedException(

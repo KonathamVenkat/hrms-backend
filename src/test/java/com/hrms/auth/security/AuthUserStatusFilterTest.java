@@ -71,4 +71,27 @@ class AuthUserStatusFilterTest {
     void accountThatNeverChangedPasswordIsUnaffected() throws Exception {
         assertEquals(200, run(null, 1));
     }
+
+    /** Runs one request for a token with the given role, against whatever the account lookup returns. */
+    private int runWithRole(String tokenRole, Optional<AuthUser> account) throws Exception {
+        when(repo.findByUsernameOrEmail("u")).thenReturn(account);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "u", null, List.of(new SimpleGrantedAuthority("ROLE_" + tokenRole))));
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest(), res, new MockFilterChain());
+        return res.getStatus();
+    }
+
+    @Test
+    void aDeactivatedAccountsStillValidTokenIsRejectedAtOnce() throws Exception {
+        // The lookup only returns active accounts, so a deactivated one is simply not found.
+        assertEquals(401, runWithRole("HR_ADMIN", Optional.empty()));
+    }
+
+    @Test
+    void aTokenCarryingTheOldRoleIsRejectedAtOnceAfterARoleChange() throws Exception {
+        AuthUser demoted = AuthUser.builder().username("u").role(UserRole.EMPLOYEE).build();
+        assertEquals(401, runWithRole("HR_ADMIN", Optional.of(demoted)));
+        assertEquals(200, runWithRole("EMPLOYEE", Optional.of(demoted)));
+    }
 }

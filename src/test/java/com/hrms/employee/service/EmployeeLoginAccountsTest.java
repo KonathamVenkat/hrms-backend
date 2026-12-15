@@ -73,6 +73,19 @@ class EmployeeLoginAccountsTest {
     }
 
     @Test
+    void aRoleChangeEndsEverySessionButAnUnchangedRoleDoesNot() {
+        AuthUser user = login(77, 5, UserRole.HR_ADMIN);
+        when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(user));
+        Employee employee = Employee.builder().id(5L).build();
+
+        accounts.changeRole(employee, "HR_ADMIN");
+        verifyNoInteractions(refreshTokens);
+
+        accounts.changeRole(employee, "EMPLOYEE");
+        verify(refreshTokens).revokeAllByUserId(77L);
+    }
+
+    @Test
     void onlyAnHrAdminIsCheckedForTheLastAdminRule() {
         when(authUsers.findByEmployeeId(5L)).thenReturn(Optional.of(login(77, 5, UserRole.HR_MANAGER)));
 

@@ -81,7 +81,12 @@ public class EmployeeLoginAccounts {
         });
     }
 
-    /** @return true when the role actually changed */
+    /**
+     * Changes the login's role and ends every session (refresh tokens revoked), as leaving does, so the person signs in
+     * again under the new role. A token still in use is already refused by AuthUserStatusFilter (role mismatch).
+     *
+     * @return true when the role actually changed
+     */
     public boolean changeRole(Employee employee, String roleStr) {
         UserRole newRole;
         try {
@@ -99,6 +104,7 @@ public class EmployeeLoginAccounts {
                 authUser.setRole(newRole);
                 authUser.setUpdatedAt(LocalDateTime.now());
                 authUserRepository.save(authUser);
+                refreshTokenRepository.revokeAllByUserId(authUser.getUserId());
                 log.info("Updated auth user role to {} for employee {}", newRole, employee.getId());
                 return true;
             })

@@ -9,5 +9,5 @@ application.properties
 application-secrets.properties
 .env
 *.log
-# Leave request attachments (user uploads)
-uploads/leave-attachments/
+# User uploads (documents, leave attachments): never in git
+uploads/

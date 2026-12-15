@@ -71,6 +71,12 @@ public class EmployeePhotoServiceImpl implements EmployeePhotoService {
             throw new BusinessRuleException("FILE_SAVE_ERROR", "Failed to save the photo. Please try again.");
         }
         uploadScanner.assertClean(bytes);
+        try {
+            bytes = PhotoMetadata.strip(bytes, contentType);   // no GPS position or camera details in stored photos
+        } catch (IllegalArgumentException e) {
+            throw new BusinessRuleException("PHOTO_DAMAGED",
+                "The photo file is damaged or incomplete. Save it again as JPG, PNG or WebP and retry.");
+        }
 
         EmployeePhoto photo = photoRepository.findById(employeeId).orElseGet(EmployeePhoto::new);
         photo.setEmployeeId(employeeId);

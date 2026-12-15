@@ -25,7 +25,9 @@ import static org.mockito.Mockito.*;
 
 class EmployeePhotoServiceImplTest {
 
-    private static final byte[] PNG  = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+    /** The smallest PNG that holds together: signature and the closing IEND chunk (uploads are now parsed). */
+    private static final byte[] PNG  = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                                        0, 0, 0, 0, 'I', 'E', 'N', 'D', (byte) 0xAE, 0x42, 0x60, (byte) 0x82};
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 0};
     private static final byte[] WEBP = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
 
@@ -81,6 +83,31 @@ class EmployeePhotoServiceImplTest {
         assertArrayEquals(PNG, saved.getValue().getContent());
         assertTrue(employee.getProfilePhotoUrl().matches("/api/v1/employees/5/photo\\?v=\\d+"));
         verify(audit).record("EMPLOYEE_PHOTO_CHANGED", "EMPLOYEE_PHOTO", 5L, "employeeId=5");
+    }
+
+    @Test
+    void storesThePhotoWithoutItsCameraData() {
+        byte[] gps = "Exif\0\0GPS-12.34N".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        byte[] jpeg = new byte[4 + 2 + gps.length + 2];
+        jpeg[0] = (byte) 0xFF; jpeg[1] = (byte) 0xD8; jpeg[2] = (byte) 0xFF; jpeg[3] = (byte) 0xE1;
+        jpeg[4] = 0; jpeg[5] = (byte) (gps.length + 2);
+        System.arraycopy(gps, 0, jpeg, 6, gps.length);
+        jpeg[jpeg.length - 2] = (byte) 0xFF; jpeg[jpeg.length - 1] = (byte) 0xD9;
+
+        service.upload(5L, new MockMultipartFile("file", "me.jpg", "image/jpeg", jpeg));
+
+        ArgumentCaptor<EmployeePhoto> saved = ArgumentCaptor.forClass(EmployeePhoto.class);
+        verify(photos).save(saved.capture());
+        assertArrayEquals(new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9}, saved.getValue().getContent());
+    }
+
+    @Test
+    void aDamagedPhotoIsRefusedAndNeverStored() {
+        byte[] cut = Arrays.copyOf(PNG, 12);
+        var ex = assertThrows(BusinessRuleException.class,
+            () -> service.upload(5L, new MockMultipartFile("file", "me.png", "image/png", cut)));
+        assertEquals("PHOTO_DAMAGED", ex.getRuleCode());
+        verify(photos, never()).save(any());
     }
 
 

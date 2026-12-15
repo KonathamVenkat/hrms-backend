@@ -73,6 +73,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     private final OrganisationService organisationService;
     private final NationalityRepository nationalities;
     private final ReligionRepository religions;
+    private final com.hrms.employee.service.EmploymentPolicyService employmentPolicy;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -239,6 +240,9 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         EmployeeDetailResponse response = EmployeeViews.detail(p);
         accounts.roleOf(id).ifPresent(role -> response.setRole(role.name()));
+        if (p.getDateOfBirth() != null) {
+            response.setRetirementDate(employmentPolicy.retirementDateOf(java.time.LocalDate.parse(p.getDateOfBirth())).toString());
+        }
         return response;
     }
 

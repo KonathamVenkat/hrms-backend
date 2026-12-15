@@ -4,7 +4,11 @@ import com.hrms.auth.security.EmployeeAccessGuard;
 import com.hrms.common.exception.BusinessRuleException;
 import com.hrms.common.exception.GlobalExceptionHandler;
 import com.hrms.common.exception.ResourceNotFoundException;
+import com.hrms.employee.dto.response.EmployeeDetailResponse;
+import com.hrms.employee.dto.response.EmployeeResponse;
 import com.hrms.employee.dto.response.IdentityInfoResponse;
+import com.hrms.employee.service.EmployeeExitDetailsService;
+import com.hrms.employee.service.EmploymentPolicyService;
 import com.hrms.employee.service.EmployeeService;
 import com.hrms.employee.service.IdentityInfoService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,18 +60,28 @@ class EmployeeEndpointSecurityTest {
         @Bean EmployeeIdentityInfoController identityController(IdentityInfoService s, EmployeeAccessGuard g) {
             return new EmployeeIdentityInfoController(s, g);
         }
+        @Bean EmployeeExitDetailsService exitDetailsService() { return mock(EmployeeExitDetailsService.class); }
+        @Bean EmployeeExitDetailsController exitDetailsController(EmployeeExitDetailsService s) {
+            return new EmployeeExitDetailsController(s);
+        }
+        @Bean EmploymentPolicyService employmentPolicyService() { return mock(EmploymentPolicyService.class); }
+        @Bean EmploymentPolicyController employmentPolicyController(EmploymentPolicyService s) {
+            return new EmploymentPolicyController(s);
+        }
     }
 
     @Autowired WebApplicationContext context;
     @Autowired EmployeeService employeeService;
     @Autowired IdentityInfoService identityService;
     @Autowired EmployeeAccessGuard accessGuard;
+    @Autowired EmployeeExitDetailsService exitDetails;
+    @Autowired EmploymentPolicyService employmentPolicy;
 
     MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        reset(employeeService, identityService, accessGuard);
+        reset(employeeService, identityService, accessGuard, exitDetails, employmentPolicy);
         when(accessGuard.isSelfOrAdmin(anyLong())).thenReturn(true); // a caller on their own record, or HR_ADMIN
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
     }
@@ -240,5 +254,186 @@ class EmployeeEndpointSecurityTest {
             .when(employeeService).deactivateEmployee(eq(5L), any());
 
         mvc.perform(delete("/api/v1/employees/5")).andExpect(status().isNotFound());
+    }
+
+    // ── Profile: read by id ─────────────────────────────────
+
+    private void profileOf7WithNotes() {
+        when(employeeService.getEmployeeById(7L)).thenReturn(
+            EmployeeDetailResponse.builder().employeeId(7L).employeeCode("EMP-2026-000007").notes("HR only").build());
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeReadsTheirOwnProfileWithoutTheHrNotes() throws Exception {
+        profileOf7WithNotes();
+
+        mvc.perform(get("/api/v1/employees/7"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.employeeId").value(7))
+            .andExpect(jsonPath("$.data.notes").doesNotExist());
+        verify(accessGuard).assertSelfOrPrivileged(7L);
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeReadingSomeoneElsesProfileIsForbiddenAndNeverReachesTheService() throws Exception {
+        doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(8L);
+
+        mvc.perform(get("/api/v1/employees/8")).andExpect(status().isForbidden());
+        verify(employeeService, never()).getEmployeeById(anyLong());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_MANAGER")
+    void hrManagerReadsAnyProfileIncludingTheHrNotes() throws Exception {
+        profileOf7WithNotes();
+        when(accessGuard.isHrStaff()).thenReturn(true);
+
+        mvc.perform(get("/api/v1/employees/7"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.notes").value("HR only"));
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void hrAdminReadsAnyProfileIncludingTheHrNotes() throws Exception {
+        profileOf7WithNotes();
+        when(accessGuard.isHrStaff()).thenReturn(true);
+
+        mvc.perform(get("/api/v1/employees/7"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.notes").value("HR only"));
+    }
+
+    @Test
+    @WithMockUser(roles = "SYSTEM_ADMIN")
+    void systemAdminCannotReadProfiles() throws Exception {
+        mvc.perform(get("/api/v1/employees/7")).andExpect(status().isForbidden());
+        verifyNoInteractions(employeeService);
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void missingProfileIsNotFound() throws Exception {
+        when(employeeService.getEmployeeById(99L)).thenThrow(new ResourceNotFoundException("Employee", "id", 99L));
+
+        mvc.perform(get("/api/v1/employees/99")).andExpect(status().isNotFound());
+    }
+
+    // ── Profile: read by employee code ──────────────────────
+
+    private static final String CODE_URL = "/api/v1/employees/code/EMP-2026-000007";
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeReadsTheirOwnProfileByCode() throws Exception {
+        when(employeeService.getEmployeeByCode("EMP-2026-000007"))
+            .thenReturn(EmployeeResponse.builder().id(7L).employeeCode("EMP-2026-000007").build());
+
+        mvc.perform(get(CODE_URL)).andExpect(status().isOk());
+        verify(accessGuard).assertSelfOrPrivileged(7L);  // checked against the record actually found
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeReadingSomeoneElsesCodeIsForbidden() throws Exception {
+        when(employeeService.getEmployeeByCode("EMP-2026-000007"))
+            .thenReturn(EmployeeResponse.builder().id(7L).employeeCode("EMP-2026-000007").build());
+        doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(7L);
+
+        mvc.perform(get(CODE_URL)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeGuessingAnUnknownCodeGetsForbiddenNotNotFound() throws Exception {
+        when(employeeService.getEmployeeByCode("EMP-2026-000007"))
+            .thenThrow(new ResourceNotFoundException("Employee", "code", "EMP-2026-000007"));
+        doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(null);
+
+        // 403 for unknown and someone else's codes alike, so an employee cannot learn which codes exist.
+        mvc.perform(get(CODE_URL)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void hrAdminGetsNotFoundForAnUnknownCode() throws Exception {
+        when(employeeService.getEmployeeByCode("EMP-2026-000007"))
+            .thenThrow(new ResourceNotFoundException("Employee", "code", "EMP-2026-000007"));
+
+        mvc.perform(get(CODE_URL)).andExpect(status().isNotFound());
+    }
+
+    // ── Exit details (M5): HR staff read, HR_ADMIN changes, the employee never sees them ──
+
+    private static final String EXIT = "/api/v1/employees/7/exit-details";
+    private static final String EXIT_BODY = "{\"exitDate\":\"2026-11-30\",\"exitReason\":\"Moved\",\"version\":1}";
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void hrAdminReadsAndRecordsExitDetails() throws Exception {
+        mvc.perform(get(EXIT)).andExpect(status().isOk());
+        mvc.perform(put(EXIT).contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY)).andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_MANAGER")
+    void hrManagerReadsButCannotRecordExitDetails() throws Exception {
+        mvc.perform(get(EXIT)).andExpect(status().isOk());
+        mvc.perform(put(EXIT).contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY)).andExpect(status().isForbidden());
+        verify(exitDetails, never()).save(anyLong(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeCannotReadOrRecordExitDetails_evenTheirOwn() throws Exception {
+        mvc.perform(get(EXIT)).andExpect(status().isForbidden());
+        mvc.perform(put(EXIT).contentType(MediaType.APPLICATION_JSON).content(EXIT_BODY)).andExpect(status().isForbidden());
+        verifyNoInteractions(exitDetails);
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void anOverlongOrInvisibleCharacterReasonIsABadRequest() throws Exception {
+        String longReason = "{\"exitReason\":\"" + "x".repeat(501) + "\",\"version\":1}";
+        mvc.perform(put(EXIT).contentType(MediaType.APPLICATION_JSON).content(longReason)).andExpect(status().isBadRequest());
+        mvc.perform(put(EXIT).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"exitReason\":\"a\u200Bb\",\"version\":1}")).andExpect(status().isBadRequest());
+        mvc.perform(put(EXIT).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"exitReason\":\"line one\\nline two\",\"version\":1}")).andExpect(status().isOk());
+        verify(exitDetails, times(1)).save(anyLong(), any());
+    }
+
+    // ── Employment policy (M6): everyone reads the retirement age, only HR_ADMIN changes it ──
+
+    private static final String POLICY = "/api/v1/employment-policy";
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void anEmployeeReadsThePolicyButCannotChangeIt() throws Exception {
+        mvc.perform(get(POLICY)).andExpect(status().isOk());
+        mvc.perform(put(POLICY).contentType(MediaType.APPLICATION_JSON).content("{\"retirementAge\":65,\"version\":1}"))
+            .andExpect(status().isForbidden());
+        verify(employmentPolicy, never()).update(any());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_MANAGER")
+    void hrManagerCannotChangeThePolicy() throws Exception {
+        mvc.perform(put(POLICY).contentType(MediaType.APPLICATION_JSON).content("{\"retirementAge\":65,\"version\":1}"))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void hrAdminChangesThePolicy_withinFiftyToSeventyFive() throws Exception {
+        mvc.perform(put(POLICY).contentType(MediaType.APPLICATION_JSON).content("{\"retirementAge\":65,\"version\":1}"))
+            .andExpect(status().isOk());
+        mvc.perform(put(POLICY).contentType(MediaType.APPLICATION_JSON).content("{\"retirementAge\":49,\"version\":1}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(put(POLICY).contentType(MediaType.APPLICATION_JSON).content("{\"retirementAge\":76,\"version\":1}"))
+            .andExpect(status().isBadRequest());
+        verify(employmentPolicy, times(1)).update(any());
     }
 }

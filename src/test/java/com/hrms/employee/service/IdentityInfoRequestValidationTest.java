@@ -59,4 +59,22 @@ class IdentityInfoRequestValidationTest {
         IdentityInfoRequest r = IdentityInfoRequest.builder().nationalId("1".repeat(201)).passportNumber("P".repeat(200)).build();
         assertEquals(Set.of("nationalId"), refused(r));
     }
+
+    @Test
+    void thePassportIssuePlaceIsOptional_upTo80Characters_withoutHiddenCharacters() {
+        IdentityInfoRequest none = valid();
+        assertTrue(refused(none).isEmpty());
+
+        IdentityInfoRequest ok = valid();
+        ok.setPassportIssuePlace("J".repeat(80));
+        assertTrue(refused(ok).isEmpty());
+
+        IdentityInfoRequest tooLong = valid();
+        tooLong.setPassportIssuePlace("J".repeat(81));
+        assertEquals(Set.of("passportIssuePlace"), refused(tooLong));
+
+        IdentityInfoRequest hidden = valid();
+        hidden.setPassportIssuePlace("Ju​ba");
+        assertEquals(Set.of("passportIssuePlace"), refused(hidden));
+    }
 }

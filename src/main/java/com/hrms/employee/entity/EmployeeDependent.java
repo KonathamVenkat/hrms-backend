@@ -73,6 +73,10 @@ public class EmployeeDependent extends Auditable {
     @Column(name = "ADDRESS", length = 200)
     private String address;
 
+    /** Percentage of end-of-service and death benefits (V36, M4); null when not a beneficiary. */
+    @Column(name = "BENEFICIARY_SHARE", precision = 5, scale = 2)
+    private java.math.BigDecimal beneficiaryShare;
+
     @Convert(converter = BooleanToNumberConverter.class)
     @Column(name = "IS_ACTIVE", nullable = false)
     private Boolean isActive;

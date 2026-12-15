@@ -60,6 +60,7 @@ class EmployeeServiceImplTest {
     @Mock com.hrms.employee.service.OrganisationService organisationService;
     @Mock com.hrms.employee.repository.NationalityRepository nationalities;
     @Mock com.hrms.employee.repository.ReligionRepository religions;
+    @Mock com.hrms.employee.service.EmploymentPolicyService employmentPolicy;
 
     EmployeeServiceImpl service;
 
@@ -70,7 +71,7 @@ class EmployeeServiceImplTest {
             new WorkEmailGenerator(employeeRepository, authUserRepository, "nilepet.com"),
             new EmployeeLoginAccounts(authUserRepository, passwordEncoder, refreshTokens),
             jobDetails, audit, departmentHeads, departmentSecretaries, organisationService,
-            nationalities, religions);
+            nationalities, religions, employmentPolicy);
     }
 
     @Test
@@ -747,5 +748,26 @@ class EmployeeServiceImplTest {
         verify(audit).record(eq("EMPLOYEE_CREATED"), eq("EMPLOYEE"), eq(9L), detail.capture());
         assertEquals("login role EMPLOYEE", detail.getValue());
         assertFalse(detail.getValue().contains("Str0ngPass"));
+    }
+
+    // ── Retirement date on the profile (go-live list M6) ──
+
+    @Test
+    void theProfileCarriesTheRetirementDate_fromTheDateOfBirthAndTheCompanyPolicy() {
+        var p = mock(com.hrms.employee.repository.projection.EmployeeDetailProjection.class);
+        when(p.getDateOfBirth()).thenReturn("1990-07-04");
+        when(employeeRepository.findDetailById(5L)).thenReturn(java.util.Optional.of(p));
+        when(employmentPolicy.retirementDateOf(java.time.LocalDate.of(1990, 7, 4))).thenReturn(java.time.LocalDate.of(2050, 7, 4));
+
+        assertEquals("2050-07-04", service.getEmployeeById(5L).getRetirementDate());
+    }
+
+    @Test
+    void withoutADateOfBirthThereIsNoRetirementDate() {
+        var p = mock(com.hrms.employee.repository.projection.EmployeeDetailProjection.class);
+        when(employeeRepository.findDetailById(5L)).thenReturn(java.util.Optional.of(p));
+
+        assertNull(service.getEmployeeById(5L).getRetirementDate());
+        verifyNoInteractions(employmentPolicy);
     }
 }

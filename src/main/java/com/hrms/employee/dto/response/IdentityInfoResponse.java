@@ -15,6 +15,8 @@ public class IdentityInfoResponse {
     private String    nationalIdType;
     private LocalDate nationalIdIssueDate;
     private String    nationalIdIssuePlace;
+    private LocalDate nationalIdExpiryDate;
+    private Boolean   nationalIdExpiringSoon; // computed — within 60 days, not yet expired
 
     // Residence
     private LocalDate residenceDate;
@@ -25,6 +27,10 @@ public class IdentityInfoResponse {
     private String    passportNumber;
 
     // Tax & Social Security
+    private LocalDate passportIssueDate;
+    private LocalDate passportExpiryDate;
+    private String    passportIssuePlace;
+    private Boolean   passportExpiringSoon;   // computed — within 60 days, not yet expired
     private String    taxId;
     private String    socialSecurityNumber;
 

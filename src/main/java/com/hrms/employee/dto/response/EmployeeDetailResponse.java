@@ -31,6 +31,8 @@ public class EmployeeDetailResponse {
 
     // ── Personal ──────────────────────────────────────────────
     private String    dateOfBirth;
+    /** Date of birth plus the company's retirement age (YYYY-MM-DD, go-live list M6); absent without a date of birth. */
+    private String    retirementDate;
     private String    placeOfBirth;
     /** HR notes; left out of the response when the employee reads their own record. */
     private String    notes;

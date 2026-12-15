@@ -68,6 +68,12 @@ public class IdentityInfoServiceImpl implements IdentityInfoService {
 
         requireOrderedDates(request.getNationalIdIssueDate(), null, "INVALID_NATIONAL_ID_DATES",
             "The national ID issue date cannot be in the future.");
+        requireOrderedDates(request.getNationalIdIssueDate(), request.getNationalIdExpiryDate(), "INVALID_NATIONAL_ID_EXPIRY",
+            "The national ID expiry date cannot be before its issue date.");
+        requireOrderedDates(request.getPassportIssueDate(), null, "INVALID_PASSPORT_ISSUE_DATE",
+            "The passport issue date cannot be in the future.");
+        requireOrderedDates(request.getPassportIssueDate(), request.getPassportExpiryDate(), "INVALID_PASSPORT_DATES",
+            "The passport expiry date cannot be before its issue date.");
         requireOrderedDates(request.getResidenceDate(), request.getResidenceValidUntil(), "INVALID_RESIDENCE_DATES",
             "The residence valid-until date cannot be before the residence date.");
 
@@ -111,10 +117,14 @@ public class IdentityInfoServiceImpl implements IdentityInfoService {
                 .nationalIdType(Strings.trimToNull(request.getNationalIdType()))
                 .nationalIdIssueDate(request.getNationalIdIssueDate())
                 .nationalIdIssuePlace(Strings.trimToNull(request.getNationalIdIssuePlace()))
+                .nationalIdExpiryDate(request.getNationalIdExpiryDate())
                 .residenceDate(request.getResidenceDate())
                 .residencePlace(Strings.trimToNull(request.getResidencePlace()))
                 .residenceValidUntil(request.getResidenceValidUntil())
                 .passportNumber(Strings.trimToNull(request.getPassportNumber()))
+                .passportIssueDate(request.getPassportIssueDate())
+                .passportExpiryDate(request.getPassportExpiryDate())
+                .passportIssuePlace(Strings.trimToNull(request.getPassportIssuePlace()))
                 .taxId(Strings.trimToNull(request.getTaxId()))
                 .socialSecurityNumber(Strings.trimToNull(request.getSocialSecurityNumber()))
                 .drivingLicenseNumber(Strings.trimToNull(request.getDrivingLicenseNumber()))
@@ -145,10 +155,14 @@ public class IdentityInfoServiceImpl implements IdentityInfoService {
         differs.put("nationalIdType", !java.util.Objects.equals(e.getNationalIdType(), Strings.trimToNull(r.getNationalIdType())));
         differs.put("nationalIdIssueDate", !java.util.Objects.equals(e.getNationalIdIssueDate(), r.getNationalIdIssueDate()));
         differs.put("nationalIdIssuePlace", !java.util.Objects.equals(e.getNationalIdIssuePlace(), Strings.trimToNull(r.getNationalIdIssuePlace())));
+        differs.put("nationalIdExpiryDate", !java.util.Objects.equals(e.getNationalIdExpiryDate(), r.getNationalIdExpiryDate()));
         differs.put("residenceDate", !java.util.Objects.equals(e.getResidenceDate(), r.getResidenceDate()));
         differs.put("residencePlace", !java.util.Objects.equals(e.getResidencePlace(), Strings.trimToNull(r.getResidencePlace())));
         differs.put("residenceValidUntil", !java.util.Objects.equals(e.getResidenceValidUntil(), r.getResidenceValidUntil()));
         differs.put("passportNumber", !java.util.Objects.equals(e.getPassportNumber(), Strings.trimToNull(r.getPassportNumber())));
+        differs.put("passportIssueDate", !java.util.Objects.equals(e.getPassportIssueDate(), r.getPassportIssueDate()));
+        differs.put("passportExpiryDate", !java.util.Objects.equals(e.getPassportExpiryDate(), r.getPassportExpiryDate()));
+        differs.put("passportIssuePlace", !java.util.Objects.equals(e.getPassportIssuePlace(), Strings.trimToNull(r.getPassportIssuePlace())));
         differs.put("taxId", !java.util.Objects.equals(e.getTaxId(), Strings.trimToNull(r.getTaxId())));
         differs.put("socialSecurityNumber", !java.util.Objects.equals(e.getSocialSecurityNumber(), Strings.trimToNull(r.getSocialSecurityNumber())));
         differs.put("drivingLicenseNumber", !java.util.Objects.equals(e.getDrivingLicenseNumber(), Strings.trimToNull(r.getDrivingLicenseNumber())));
@@ -168,9 +182,13 @@ public class IdentityInfoServiceImpl implements IdentityInfoService {
         entity.setNationalIdType(Strings.trimToNull(request.getNationalIdType()));
         entity.setNationalIdIssueDate(request.getNationalIdIssueDate());
         entity.setNationalIdIssuePlace(Strings.trimToNull(request.getNationalIdIssuePlace()));
+        entity.setNationalIdExpiryDate(request.getNationalIdExpiryDate());
         entity.setResidenceDate(request.getResidenceDate());
         entity.setResidencePlace(Strings.trimToNull(request.getResidencePlace()));
         entity.setResidenceValidUntil(request.getResidenceValidUntil());
+        entity.setPassportIssueDate(request.getPassportIssueDate());
+        entity.setPassportExpiryDate(request.getPassportExpiryDate());
+        entity.setPassportIssuePlace(Strings.trimToNull(request.getPassportIssuePlace()));
     }
 
     /** With an end date: it cannot precede the start. Without one: the start cannot be in the future. */
@@ -231,6 +249,14 @@ public class IdentityInfoServiceImpl implements IdentityInfoService {
             !info.getVisaExpiryDate().isBefore(today) &&
             !info.getVisaExpiryDate().isAfter(in60Days);
 
+        boolean nationalIdExpiringSoon = info.getNationalIdExpiryDate() != null &&
+            !info.getNationalIdExpiryDate().isBefore(today) &&
+            !info.getNationalIdExpiryDate().isAfter(in60Days);
+
+        boolean passportExpiringSoon = info.getPassportExpiryDate() != null &&
+            !info.getPassportExpiryDate().isBefore(today) &&
+            !info.getPassportExpiryDate().isAfter(in60Days);
+
         boolean permitExpiringSoon = info.getWorkPermitExpiry() != null &&
             !info.getWorkPermitExpiry().isBefore(today) &&
             !info.getWorkPermitExpiry().isAfter(in60Days);
@@ -242,10 +268,16 @@ public class IdentityInfoServiceImpl implements IdentityInfoService {
             .nationalIdType(info.getNationalIdType())
             .nationalIdIssueDate(info.getNationalIdIssueDate())
             .nationalIdIssuePlace(info.getNationalIdIssuePlace())
+            .nationalIdExpiryDate(info.getNationalIdExpiryDate())
+            .nationalIdExpiringSoon(nationalIdExpiringSoon)
             .residenceDate(info.getResidenceDate())
             .residencePlace(info.getResidencePlace())
             .residenceValidUntil(info.getResidenceValidUntil())
             .passportNumber(show(info.getPassportNumber(), masked))
+            .passportIssueDate(info.getPassportIssueDate())
+            .passportExpiryDate(info.getPassportExpiryDate())
+            .passportIssuePlace(info.getPassportIssuePlace())
+            .passportExpiringSoon(passportExpiringSoon)
             .taxId(show(info.getTaxId(), masked))
             .socialSecurityNumber(show(info.getSocialSecurityNumber(), masked))
             .drivingLicenseNumber(show(info.getDrivingLicenseNumber(), masked))

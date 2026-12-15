@@ -6,6 +6,8 @@ import com.hrms.employee.service.EducationLevelService;
 import com.hrms.employee.service.ProfessionService;
 import com.hrms.employee.service.EmployeeDependentService;
 import com.hrms.employee.service.EmployeeEducationService;
+import com.hrms.employee.service.EmployeeBeneficiaryService;
+import com.hrms.employee.service.EmployeeEmergencyContactService;
 import com.hrms.employee.service.EmployeeExperienceService;
 import com.hrms.employee.service.EmployeeLanguageService;
 import com.hrms.employee.service.EmployeeReferenceService;
@@ -37,10 +39,13 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import java.util.stream.Stream;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -68,12 +73,16 @@ class EmployeeInfoControllersSecurityTest {
         @Bean EmployeeLanguageService languages() { return mock(EmployeeLanguageService.class); }
         @Bean EmployeeExperienceService experience() { return mock(EmployeeExperienceService.class); }
         @Bean EmployeeReferenceService references() { return mock(EmployeeReferenceService.class); }
+        @Bean EmployeeEmergencyContactService emergencyContacts() { return mock(EmployeeEmergencyContactService.class); }
         @Bean EmployeeDependentController c1(EmployeeDependentService s, EmployeeAccessGuard g) { return new EmployeeDependentController(s, g); }
         @Bean EmployeeEducationController c2(EmployeeEducationService s, EmployeeAccessGuard g) { return new EmployeeEducationController(s, g); }
         @Bean EmployeeTrainingController c3(EmployeeTrainingService s, EmployeeAccessGuard g) { return new EmployeeTrainingController(s, g); }
         @Bean EmployeeLanguageController c4(EmployeeLanguageService s, EmployeeAccessGuard g) { return new EmployeeLanguageController(s, g); }
         @Bean EmployeeExperienceController c5(EmployeeExperienceService s, EmployeeAccessGuard g) { return new EmployeeExperienceController(s, g); }
         @Bean EmployeeReferenceController c6(EmployeeReferenceService s, EmployeeAccessGuard g) { return new EmployeeReferenceController(s, g); }
+        @Bean EmployeeEmergencyContactController c7(EmployeeEmergencyContactService s, EmployeeAccessGuard g) { return new EmployeeEmergencyContactController(s, g); }
+        @Bean EmployeeBeneficiaryService beneficiaries() { return mock(EmployeeBeneficiaryService.class); }
+        @Bean EmployeeBeneficiaryController c8(EmployeeBeneficiaryService s, EmployeeAccessGuard g) { return new EmployeeBeneficiaryController(s, g); }
         @Bean ReferenceLookupController lookups() {
             return new ReferenceLookupController(mock(NationalityService.class), mock(ReligionService.class),
                 mock(ProvinceService.class), mock(CityService.class), mock(RelationService.class),
@@ -84,21 +93,23 @@ class EmployeeInfoControllersSecurityTest {
     }
 
     static Stream<String> sections() {
-        return Stream.of("dependants", "education", "training", "languages", "experience", "references");
+        return Stream.of("dependants", "education", "training", "languages", "experience", "references",
+            "emergency-contacts");
     }
 
     /** One body that satisfies every section's required fields. */
     private static final String BODY = "{\"relationId\":1,\"firstName\":\"A\",\"qualification\":\"q\",\"courseName\":\"c\","
-        + "\"languageId\":1,\"employerName\":\"e\",\"version\":0}";
+        + "\"languageId\":1,\"employerName\":\"e\",\"fullName\":\"F\",\"phone\":\"0912345678\",\"version\":0}";
 
     @Autowired WebApplicationContext context;
     @Autowired EmployeeAccessGuard accessGuard;
     @Autowired EmployeeDependentService dependants;
+    @Autowired EmployeeBeneficiaryService beneficiaries;
     MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        reset(accessGuard, dependants);
+        reset(accessGuard, dependants, beneficiaries);
         when(accessGuard.isSelfOrAdmin(anyLong())).thenReturn(true); // a caller on their own record, or HR_ADMIN
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
     }
@@ -254,5 +265,47 @@ class EmployeeInfoControllersSecurityTest {
         for (String path : new String[] {"nationalities", "religions"}) {
             mvc.perform(get("/api/v1/lookups/" + path)).andExpect(status().isForbidden());
         }
+    }
+
+    // ── Beneficiaries (M4): read like the family records, change by HR_ADMIN only ──
+
+    private static final String BENEFICIARIES = "/api/v1/employees/10/beneficiaries";
+    private static final String SHARES = "{\"shares\":[{\"dependantId\":1,\"sharePercent\":100}]}";
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void hrAdminReadsAndChangesBeneficiaries() throws Exception {
+        mvc.perform(get(BENEFICIARIES)).andExpect(status().isOk());
+        mvc.perform(put(BENEFICIARIES).contentType("application/json").content(SHARES)).andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_MANAGER")
+    void hrManagerReadsButCannotChangeBeneficiaries() throws Exception {
+        mvc.perform(get(BENEFICIARIES)).andExpect(status().isOk());
+        mvc.perform(put(BENEFICIARIES).contentType("application/json").content(SHARES)).andExpect(status().isForbidden());
+        verify(beneficiaries, never()).save(anyLong(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employeeReadsOnlyTheirOwnBeneficiaries_andCannotChangeThemEvenTheirOwn() throws Exception {
+        when(accessGuard.isSelfOrAdmin(anyLong())).thenReturn(true);
+        mvc.perform(get(BENEFICIARIES)).andExpect(status().isOk());
+        mvc.perform(put(BENEFICIARIES).contentType("application/json").content(SHARES)).andExpect(status().isForbidden());
+
+        doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(anyLong());
+        mvc.perform(get(BENEFICIARIES)).andExpect(status().isForbidden());
+        verify(beneficiaries, never()).save(anyLong(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "HR_ADMIN")
+    void aShareOverOneHundredOrWithThreeDecimalsIsABadRequest() throws Exception {
+        mvc.perform(put(BENEFICIARIES).contentType("application/json")
+            .content("{\"shares\":[{\"dependantId\":1,\"sharePercent\":100.5}]}")).andExpect(status().isBadRequest());
+        mvc.perform(put(BENEFICIARIES).contentType("application/json")
+            .content("{\"shares\":[{\"dependantId\":1,\"sharePercent\":33.333}]}")).andExpect(status().isBadRequest());
+        verify(beneficiaries, never()).save(anyLong(), any());
     }
 }

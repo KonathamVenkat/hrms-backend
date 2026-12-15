@@ -236,6 +236,106 @@ class IdentityInfoServiceImplTest {
         assertEquals("INVALID_VISA_DATES", ex.getRuleCode());
     }
 
+    // ── Passport issue date, expiry date and place of issue (V35, go-live list M1) ──
+
+    private IdentityInfoRequest passport(LocalDate issued, LocalDate expires, String place) {
+        IdentityInfoRequest req = new IdentityInfoRequest();
+        req.setPassportIssueDate(issued);
+        req.setPassportExpiryDate(expires);
+        req.setPassportIssuePlace(place);
+        return req;
+    }
+
+    @Test
+    void passportDatesAndPlaceAreStoredTrimmed_andReturned() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.empty());
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+
+        IdentityInfoResponse r = service.saveIdentityInfo(5L,
+            passport(LocalDate.of(2022, 3, 1), LocalDate.of(2032, 2, 28), "  Juba "));
+
+        assertEquals(LocalDate.of(2022, 3, 1), r.getPassportIssueDate());
+        assertEquals(LocalDate.of(2032, 2, 28), r.getPassportExpiryDate());
+        assertEquals("Juba", r.getPassportIssuePlace());
+        assertFalse(r.getPassportExpiringSoon());
+    }
+
+    @Test
+    void anUpdateOverwritesThePassportFields_andEmptyClearsThem() {
+        EmployeeIdentityInfo existing = record();
+        existing.setVersion(3L);
+        existing.setPassportIssueDate(LocalDate.of(2015, 1, 1));
+        existing.setPassportExpiryDate(LocalDate.of(2025, 1, 1));
+        existing.setPassportIssuePlace("Khartoum");
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.of(existing));
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+        IdentityInfoRequest req = passport(LocalDate.of(2025, 2, 1), null, " ");
+        req.setVersion(3L);
+
+        service.saveIdentityInfo(5L, req);
+
+        assertEquals(LocalDate.of(2025, 2, 1), existing.getPassportIssueDate());
+        assertNull(existing.getPassportExpiryDate());
+        assertNull(existing.getPassportIssuePlace());
+        verify(audit).record(eq("EMPLOYEE_IDENTITY_SAVED"), eq("EMPLOYEE_IDENTITY"), eq(5L),
+            argThat((String d) -> d.contains("passportIssueDate") && d.contains("passportExpiryDate")
+                && d.contains("passportIssuePlace") && !d.contains("Khartoum")));
+    }
+
+    @Test
+    void aPassportExpiringBeforeItWasIssuedIsRejected_butTheSameDayIsFine() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> service.saveIdentityInfo(5L,
+            passport(LocalDate.of(2022, 3, 1), LocalDate.of(2022, 2, 28), null)));
+        assertEquals("INVALID_PASSPORT_DATES", ex.getRuleCode());
+
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.empty());
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+        assertDoesNotThrow(() -> service.saveIdentityInfo(5L,
+            passport(LocalDate.of(2022, 3, 1), LocalDate.of(2022, 3, 1), null)));
+    }
+
+    @Test
+    void aPassportIssuedInTheFutureIsRejected() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> service.saveIdentityInfo(5L,
+            passport(LocalDate.now().plusDays(1), null, null)));
+        assertEquals("INVALID_PASSPORT_ISSUE_DATE", ex.getRuleCode());
+    }
+
+    @Test
+    void anExpiredPassportCanStillBeSaved() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.empty());
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+
+        IdentityInfoResponse r = service.saveIdentityInfo(5L,
+            passport(LocalDate.of(2010, 1, 1), LocalDate.of(2020, 1, 1), null));
+
+        assertEquals(LocalDate.of(2020, 1, 1), r.getPassportExpiryDate());
+        assertFalse(r.getPassportExpiringSoon(), "expired is not 'expiring soon'; the screen shows it as expired");
+    }
+
+    @Test
+    void aPassportRunningOutWithinSixtyDaysIsFlagged_evenInTheMaskedView() {
+        EmployeeIdentityInfo info = record();
+        info.setPassportExpiryDate(LocalDate.now().plusDays(60));
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(accessGuard.canViewUnmasked(5L)).thenReturn(false);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.of(info));
+
+        IdentityInfoResponse r = service.getIdentityInfo(5L);
+
+        assertTrue(r.getPassportExpiringSoon());
+        assertEquals(LocalDate.now().plusDays(60), r.getPassportExpiryDate());
+        info.setPassportExpiryDate(LocalDate.now().plusDays(61));
+        assertFalse(service.getIdentityInfo(5L).getPassportExpiringSoon());
+    }
+
     // ── National-ID details and residence (V5 columns now mapped, V17 residence valid-until) ──
 
     @Test
@@ -366,5 +466,84 @@ class IdentityInfoServiceImplTest {
 
         verify(identityRepository, never()).existsByPassportNumberAndEmployeeIdNot(any(), any());
         verify(identityRepository, never()).existsByWorkPermitNumberAndEmployeeIdNot(any(), any());
+    }
+
+    // ── National ID expiry date (V36, go-live list M2) ──
+
+    private IdentityInfoRequest nationalId(LocalDate issued, LocalDate expires) {
+        IdentityInfoRequest req = new IdentityInfoRequest();
+        req.setNationalIdIssueDate(issued);
+        req.setNationalIdExpiryDate(expires);
+        return req;
+    }
+
+    @Test
+    void nationalIdExpiryIsStoredAndReturned() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.empty());
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+
+        IdentityInfoResponse r = service.saveIdentityInfo(5L,
+            nationalId(LocalDate.of(2021, 6, 1), LocalDate.of(2031, 5, 31)));
+
+        assertEquals(LocalDate.of(2031, 5, 31), r.getNationalIdExpiryDate());
+        assertFalse(r.getNationalIdExpiringSoon());
+    }
+
+    @Test
+    void anUpdateOverwritesTheNationalIdExpiry_andEmptyClearsIt() {
+        EmployeeIdentityInfo existing = record();
+        existing.setVersion(3L);
+        existing.setNationalIdExpiryDate(LocalDate.of(2030, 1, 1));
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.of(existing));
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+        IdentityInfoRequest req = nationalId(null, null);
+        req.setVersion(3L);
+
+        service.saveIdentityInfo(5L, req);
+
+        assertNull(existing.getNationalIdExpiryDate());
+        verify(audit).record(eq("EMPLOYEE_IDENTITY_SAVED"), eq("EMPLOYEE_IDENTITY"), eq(5L),
+            argThat((String d) -> d.contains("nationalIdExpiryDate")));
+    }
+
+    @Test
+    void aNationalIdExpiringBeforeItWasIssuedIsRejected_butTheSameDayIsFine() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> service.saveIdentityInfo(5L,
+            nationalId(LocalDate.of(2021, 6, 1), LocalDate.of(2021, 5, 31))));
+        assertEquals("INVALID_NATIONAL_ID_EXPIRY", ex.getRuleCode());
+
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.empty());
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+        assertDoesNotThrow(() -> service.saveIdentityInfo(5L,
+            nationalId(LocalDate.of(2021, 6, 1), LocalDate.of(2021, 6, 1))));
+    }
+
+    @Test
+    void anExpiredNationalIdCanStillBeSaved_andIsNotExpiringSoon() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.empty());
+        when(identityRepository.saveAndFlush(any(EmployeeIdentityInfo.class))).thenAnswer(i -> i.getArgument(0));
+
+        IdentityInfoResponse r = service.saveIdentityInfo(5L, nationalId(null, LocalDate.of(2020, 1, 1)));
+
+        assertEquals(LocalDate.of(2020, 1, 1), r.getNationalIdExpiryDate());
+        assertFalse(r.getNationalIdExpiringSoon());
+    }
+
+    @Test
+    void aNationalIdRunningOutWithinSixtyDaysIsFlagged_butDay61IsNot() {
+        when(employeeRepository.existsById(5L)).thenReturn(true);
+        when(accessGuard.canViewUnmasked(5L)).thenReturn(false);
+        EmployeeIdentityInfo info = record();
+        info.setNationalIdExpiryDate(LocalDate.now().plusDays(60));
+        when(identityRepository.findByEmployeeId(5L)).thenReturn(Optional.of(info));
+        assertTrue(service.getIdentityInfo(5L).getNationalIdExpiringSoon());
+
+        info.setNationalIdExpiryDate(LocalDate.now().plusDays(61));
+        assertFalse(service.getIdentityInfo(5L).getNationalIdExpiringSoon());
     }
 }

@@ -288,6 +288,24 @@ public class Employee extends Auditable {
     @Builder.Default
     private Boolean isActive = true;
 
+    // ── Exit details (V36, go-live list M5); HR staff only ──
+    @Column(name = "LAST_WORKING_DATE")
+    private LocalDate lastWorkingDate;
+
+    @Column(name = "EXIT_DATE")
+    private LocalDate exitDate;
+
+    @Column(name = "EXIT_REASON", columnDefinition = "NVARCHAR2(500)")
+    private String exitReason;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "CLEARANCE_STATUS", length = 20)
+    private com.hrms.employee.enums.ClearanceStatus clearanceStatus;
+
+    @Convert(converter = BooleanToNumberConverter.class)
+    @Column(name = "ELIGIBLE_FOR_REHIRE")
+    private Boolean eligibleForRehire;
+
     /** Optimistic lock: bumped on every update; a stale writer gets HTTP 409. */
     @Version
     @Column(name = "VERSION", nullable = false)

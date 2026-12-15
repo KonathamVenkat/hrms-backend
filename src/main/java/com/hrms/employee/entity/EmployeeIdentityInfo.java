@@ -78,6 +78,20 @@ public class EmployeeIdentityInfo extends Auditable {
     @Column(name = "VISA_NUMBER", length = 100)
     private String visaNumber;
 
+    // ── National ID expiry (V36) ────────────────────────────
+    @Column(name = "NATIONAL_ID_EXPIRY_DATE")
+    private LocalDate nationalIdExpiryDate;
+
+    // ── Passport dates and place (V35) ──────────────────────
+    @Column(name = "PASSPORT_ISSUE_DATE")
+    private LocalDate passportIssueDate;
+
+    @Column(name = "PASSPORT_EXPIRY_DATE")
+    private LocalDate passportExpiryDate;
+
+    @Column(name = "PASSPORT_ISSUE_PLACE", length = 80)
+    private String passportIssuePlace;
+
     @Column(name = "VISA_TYPE", length = 50)
     private String visaType;
 

@@ -33,6 +33,19 @@ public class IdentityInfoRequest {
     @Size(max = 200, message = "Passport number max 200 characters")
     private String passportNumber;
 
+    /** Optional; cannot be before the issue date. An expired ID can still be recorded. */
+    private LocalDate nationalIdExpiryDate;
+
+    /** Optional; cannot be in the future. */
+    private LocalDate passportIssueDate;
+
+    /** Optional; cannot be before the issue date. An expired passport can still be recorded. */
+    private LocalDate passportExpiryDate;
+
+    @Size(max = 80, message = "Passport issue place max 80 characters")
+    @Pattern(regexp = "^[^\\p{Cc}\\p{Cf}]*$", message = "Passport issue place contains control or invisible characters")
+    private String passportIssuePlace;
+
     @Size(max = 200, message = "Tax ID max 200 characters")
     private String taxId;
 

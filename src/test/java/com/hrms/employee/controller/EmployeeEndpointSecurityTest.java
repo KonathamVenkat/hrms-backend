@@ -285,6 +285,36 @@ class EmployeeEndpointSecurityTest {
     }
 
     @Test
+    @WithMockUser(roles = "GENERAL_MANAGER")
+    void generalManagerReadsTheirOwnProfileWithoutTheHrNotes() throws Exception {
+        profileOf7WithNotes();
+
+        mvc.perform(get("/api/v1/employees/7"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.notes").doesNotExist());
+        verify(accessGuard).assertSelfOrPrivileged(7L);
+    }
+
+    @Test
+    @WithMockUser(roles = "CEO")
+    void ceoReadsTheirOwnProfileByCode() throws Exception {
+        when(employeeService.getEmployeeByCode("EMP-2026-000007"))
+            .thenReturn(EmployeeResponse.builder().id(7L).employeeCode("EMP-2026-000007").build());
+
+        mvc.perform(get(CODE_URL)).andExpect(status().isOk());
+        verify(accessGuard).assertSelfOrPrivileged(7L);
+    }
+
+    @Test
+    @WithMockUser(roles = "CEO")
+    void ceoCannotReadSomeoneElsesProfile() throws Exception {
+        doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(8L);
+
+        mvc.perform(get("/api/v1/employees/8")).andExpect(status().isForbidden());
+        verify(employeeService, never()).getEmployeeById(anyLong());
+    }
+
+    @Test
     @WithMockUser(roles = "HR_MANAGER")
     void hrManagerReadsAnyProfileIncludingTheHrNotes() throws Exception {
         profileOf7WithNotes();

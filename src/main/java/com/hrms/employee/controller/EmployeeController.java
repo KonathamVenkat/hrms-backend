@@ -107,10 +107,10 @@ public class EmployeeController {
     /**
      * GET /api/v1/employees/{id}
      * Returns full employee detail with department and designation.
-     * Accessible by HR_ADMIN, HR_MANAGER, and the employee themselves.
+     * Accessible by HR_ADMIN, HR_MANAGER, and the employee themselves (EMPLOYEE, GENERAL_MANAGER, CEO: own record only).
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('HR_ADMIN', 'HR_MANAGER', 'EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('HR_ADMIN', 'HR_MANAGER', 'EMPLOYEE', 'GENERAL_MANAGER', 'CEO')")
     public ResponseEntity<ApiResponse<EmployeeDetailResponse>> getEmployeeById(
             @PathVariable Long id) {
  
@@ -140,7 +140,7 @@ public class EmployeeController {
     // ──────────────────────────────────────────────────────────────────────────
 
     @GetMapping("/code/{employeeCode}")
-    @PreAuthorize("hasAnyRole('HR_ADMIN', 'HR_MANAGER', 'EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('HR_ADMIN', 'HR_MANAGER', 'EMPLOYEE', 'GENERAL_MANAGER', 'CEO')")
     @Operation(
         summary     = "Get employee by employee code",
         description = "Returns full employee details by the unique employee code (e.g., EMP-2024-001)."

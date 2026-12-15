@@ -41,7 +41,7 @@ public class EmployeePhotoController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('HR_ADMIN','HR_MANAGER','EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('HR_ADMIN','HR_MANAGER','EMPLOYEE','GENERAL_MANAGER','CEO')")
     @Operation(summary = "Download the employee's profile photo")
     public ResponseEntity<byte[]> get(@PathVariable Long employeeId) {
         accessGuard.assertSelfOrPrivileged(employeeId);

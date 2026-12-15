@@ -91,6 +91,24 @@ class EmployeePhotoControllerSecurityTest {
     }
 
     @Test
+    @WithMockUser(roles = "GENERAL_MANAGER")
+    void aGeneralManagerCanReadTheirOwnPhoto() throws Exception {
+        when(photoService.get(5L)).thenReturn(new EmployeePhotoService.Photo(PNG, "image/png"));
+
+        mvc.perform(get("/api/v1/employees/5/photo")).andExpect(status().isOk());
+        verify(accessGuard).assertSelfOrPrivileged(5L);
+    }
+
+    @Test
+    @WithMockUser(roles = "CEO")
+    void aCeoCannotReadSomeoneElsesPhoto() throws Exception {
+        doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(6L);
+
+        mvc.perform(get("/api/v1/employees/6/photo")).andExpect(status().isForbidden());
+        verify(photoService, never()).get(anyLong());
+    }
+
+    @Test
     @WithMockUser(roles = "EMPLOYEE")
     void anEmployeeCannotReadSomeoneElsesPhoto() throws Exception {
         doThrow(new AccessDeniedException("own records only")).when(accessGuard).assertSelfOrPrivileged(6L);
